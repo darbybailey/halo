@@ -5,6 +5,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+import os
+import numpy as np
+import pyarrow as pa
 import torch
 from datasets import Dataset, Features
 from jinja2 import TemplateError
@@ -214,6 +217,182 @@ def _bake_labels(
     )
 
 
+
+_FORK_TEXT_COL = None
+_FORK_BACKEND = None
+_FORK_EOS_ID = None
+_FORK_ADD_EOS = False
+_FORK_TRUNCATE = False
+_FORK_CAP = None
+_FORK_SHM_DIR = None
+_FORK_NEED_MASK = True
+
+
+def _tokenize_text_worker(args: tuple[int, int, int]) -> str | None:
+    import array
+
+    idx, start, length = args
+    raw_texts = _FORK_TEXT_COL.slice(start, length).to_pylist()
+    valid_texts = [t for t in raw_texts if isinstance(t, str) and t]
+    if not valid_texts:
+        return None
+
+    encode_fn = getattr(_FORK_BACKEND, "encode_batch_fast", _FORK_BACKEND.encode_batch)
+    encodings = encode_fn(valid_texts, add_special_tokens=False)
+
+    flat = array.array("i")
+    offsets = array.array("i", [0])
+    eos_id = _FORK_EOS_ID
+
+    if _FORK_TRUNCATE and _FORK_ADD_EOS:
+        cap = _FORK_CAP
+        for enc in encodings:
+            ids = enc.ids
+            if len(ids) > cap:
+                flat.extend(ids[:cap])
+            else:
+                flat.extend(ids)
+            flat.append(eos_id)
+            offsets.append(len(flat))
+    elif _FORK_TRUNCATE:
+        cap = _FORK_CAP
+        for enc in encodings:
+            ids = enc.ids
+            if ids:
+                flat.extend(ids[:cap] if len(ids) > cap else ids)
+                offsets.append(len(flat))
+    elif _FORK_ADD_EOS:
+        for enc in encodings:
+            flat.extend(enc.ids)
+            flat.append(eos_id)
+            offsets.append(len(flat))
+    else:
+        for enc in encodings:
+            ids = enc.ids
+            if ids:
+                flat.extend(ids)
+                offsets.append(len(flat))
+
+    if len(offsets) == 1:
+        return None
+
+    offsets_arr = pa.array(np.frombuffer(offsets, dtype=np.int32))
+    values_arr = pa.array(np.frombuffer(flat, dtype=np.int32))
+    ids_arr = pa.ListArray.from_arrays(offsets_arr, values_arr)
+
+    if _FORK_NEED_MASK:
+        mask_arr = pa.ListArray.from_arrays(offsets_arr, pa.array(np.ones(len(flat), dtype=np.int8)))
+        tbl = pa.table({"input_ids": ids_arr, "attention_mask": mask_arr})
+    else:
+        tbl = pa.table({"input_ids": ids_arr})
+
+    out_path = os.path.join(_FORK_SHM_DIR, f"chunk_{idx}.arrow")
+    with pa.OSFile(out_path, "wb") as sink:
+        with pa.ipc.new_file(sink, tbl.schema) as writer:
+            writer.write_table(tbl)
+    return out_path
+
+
+def _tokenize_text_fast(
+    dataset: Dataset,
+    tokenizer: PreTrainedTokenizer,
+    config: PreprocessingConfig,
+    split_name: str,
+) -> Dataset:
+    """Parallel forked Rust batch tokenization with flat C-buffer Arrow construction and /dev/shm IPC."""
+    import multiprocessing as mp
+    import shutil
+    import tempfile
+
+    global _FORK_TEXT_COL, _FORK_BACKEND, _FORK_EOS_ID, _FORK_ADD_EOS
+    global _FORK_TRUNCATE, _FORK_CAP, _FORK_SHM_DIR, _FORK_NEED_MASK
+
+    backend = tokenizer.backend_tokenizer
+    eos_id = tokenizer.eos_token_id
+    add_eos = config.append_eos and eos_id is not None
+    truncate = not config.pack_sequences
+    need_mask = not config.pack_sequences
+    cap = (config.max_length - 1 if add_eos else config.max_length) if truncate else None
+    workers = resolve_map_num_proc(config.num_proc)
+    original_len = len(dataset)
+    text_col = dataset.data.column(config.text_field)
+
+    prev_trunc = backend.truncation
+    prev_pad = backend.padding
+    prev_par = os.environ.get("TOKENIZERS_PARALLELISM")
+    if prev_trunc is not None:
+        backend.no_truncation()
+    if prev_pad is not None:
+        backend.no_padding()
+    os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+    shm_base = "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
+    shm_dir = tempfile.mkdtemp(prefix="halo_tok_", dir=shm_base)
+
+    _FORK_TEXT_COL = text_col
+    _FORK_BACKEND = backend
+    _FORK_EOS_ID = eos_id
+    _FORK_ADD_EOS = add_eos
+    _FORK_TRUNCATE = truncate
+    _FORK_CAP = cap
+    _FORK_SHM_DIR = shm_dir
+    _FORK_NEED_MASK = need_mask
+
+    tables = []
+    try:
+        if workers > 1 and original_len > 0:
+            num_chunks = min(original_len, workers * 4)
+            step = (original_len + num_chunks - 1) // num_chunks
+            slices = [(idx, i, min(step, original_len - i)) for idx, i in enumerate(range(0, original_len, step))]
+            ctx = mp.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                paths = pool.map(_tokenize_text_worker, slices)
+            for p in paths:
+                if p is not None:
+                    with pa.memory_map(p, "r") as src:
+                        tables.append(pa.ipc.open_file(src).read_all())
+                    os.unlink(p)
+        elif original_len > 0:
+            p = _tokenize_text_worker((0, 0, original_len))
+            if p is not None:
+                with pa.memory_map(p, "r") as src:
+                    tables.append(pa.ipc.open_file(src).read_all())
+                os.unlink(p)
+    finally:
+        _FORK_TEXT_COL = _FORK_BACKEND = _FORK_SHM_DIR = None
+        shutil.rmtree(shm_dir, ignore_errors=True)
+        if prev_trunc is not None:
+            backend.enable_truncation(**prev_trunc)
+        if prev_pad is not None:
+            backend.enable_padding(**prev_pad)
+        if prev_par is None:
+            os.environ.pop("TOKENIZERS_PARALLELISM", None)
+        else:
+            os.environ["TOKENIZERS_PARALLELISM"] = prev_par
+
+    if tables:
+        table = pa.concat_tables(tables)
+    else:
+        cols = {"input_ids": pa.array([], type=pa.list_(pa.int32()))}
+        if need_mask:
+            cols["attention_mask"] = pa.array([], type=pa.list_(pa.int8()))
+        table = pa.table(cols)
+
+    tokenized = Dataset(table)
+    filtered_len = len(tokenized)
+    if original_len > 0 and filtered_len == 0:
+        raise ValueError(
+            f"Every example in the '{split_name}' split was dropped during tokenization "
+            f"({original_len} → 0). The usual cause is a wrong field name (check conversation_field / text_field) "
+            f"or an assistant_message_template that does not match the rendered assistant turn, not max_length={config.max_length}. "
+            f"Inspect one raw example against the config."
+        )
+    report_rejected_rows(
+        original_len, filtered_len, f"tokenization of '{split_name}' (rows over max_length={config.max_length})"
+    )
+    return tokenized
+
+
 def tokenize_dataset(
     dataset: Dataset,
     tokenizer: PreTrainedTokenizer,
@@ -231,6 +410,12 @@ def tokenize_dataset(
         eos_token_ids = resolve_label_eos_token_ids(config, tokenizer)
 
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
+    if (
+        config.mode == "text"
+        and not config.train_on_completions_only
+        and getattr(tokenizer, "backend_tokenizer", None) is not None
+    ):
+        return _tokenize_text_fast(dataset, tokenizer, config, split_name)
     tokenized = coordinated_map(
         dataset,
         _row_processor(config, tokenizer, eos_token_ids),

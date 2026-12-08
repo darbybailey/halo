@@ -527,6 +527,87 @@ def _pack_batches(batch_starts: pa.Table, rows: Dataset, seq_length: int, strate
     return pa.concat_tables([packer(rows[start : start + _PACK_BATCH_ROWS], seq_length) for start in starts])
 
 
+
+_FORK_PACK_TABLE = None
+_FORK_PACK_FN = None
+_FORK_PACK_SEQ_LEN = 0
+_FORK_PACK_SHM_DIR = None
+
+
+def _pack_worker(args: tuple[int, list[int]]) -> str | None:
+    idx, starts = args
+    parts = []
+    tbl = _FORK_PACK_TABLE
+    fn = _FORK_PACK_FN
+    seq_len = _FORK_PACK_SEQ_LEN
+    n = tbl.num_rows
+    for s in starts:
+        batch = tbl.slice(s, min(_PACK_BATCH_ROWS, n - s))
+        packed = fn(batch, seq_len)
+        if packed.num_rows > 0:
+            parts.append(packed)
+    if not parts:
+        return None
+    out_tbl = pa.concat_tables(parts) if len(parts) > 1 else parts[0]
+    out_path = os.path.join(_FORK_PACK_SHM_DIR, f"pack_{idx}.arrow")
+    with pa.OSFile(out_path, "wb") as sink:
+        with pa.ipc.new_file(sink, out_tbl.schema) as writer:
+            writer.write_table(out_tbl)
+    return out_path
+
+
+def _pack_fast_local(documents: Dataset, seq_length: int, strategy: str, num_proc: int) -> Dataset:
+    """Zero-pickle forked parallel packing over in-memory/mmapped Arrow tables via /dev/shm IPC."""
+    import multiprocessing as mp
+    import tempfile
+
+    global _FORK_PACK_TABLE, _FORK_PACK_FN, _FORK_PACK_SEQ_LEN, _FORK_PACK_SHM_DIR
+
+    n = len(documents)
+    if n == 0:
+        raise ValueError("Cannot pack split: it has no rows.")
+
+    starts = list(range(0, n, _PACK_BATCH_ROWS))
+    workers = max(1, min(num_proc, len(starts)))
+    pack_fn = _TRL_PACKERS[strategy]
+    tbl = documents.data.table
+
+    if workers == 1:
+        parts = [pack_fn(tbl.slice(s, min(_PACK_BATCH_ROWS, n - s)), seq_length) for s in starts]
+        parts = [p for p in parts if p.num_rows > 0]
+        return Dataset(pa.concat_tables(parts) if parts else tbl.slice(0, 0))
+
+    shm_base = "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
+    shm_dir = tempfile.mkdtemp(prefix="halo_pack_", dir=shm_base)
+
+    # Group contiguous batch starts into ~2x workers chunks to preserve exact batch order
+    num_chunks = min(len(starts), workers * 2)
+    chunk_size = (len(starts) + num_chunks - 1) // num_chunks
+    work = [(idx, starts[i : i + chunk_size]) for idx, i in enumerate(range(0, len(starts), chunk_size))]
+
+    _FORK_PACK_TABLE = tbl
+    _FORK_PACK_FN = pack_fn
+    _FORK_PACK_SEQ_LEN = seq_length
+    _FORK_PACK_SHM_DIR = shm_dir
+
+    tables = []
+    try:
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            paths = pool.map(_pack_worker, work)
+        for p in paths:
+            if p is not None:
+                with pa.memory_map(p, "r") as src:
+                    tables.append(pa.ipc.open_file(src).read_all())
+                os.unlink(p)
+    finally:
+        _FORK_PACK_TABLE = _FORK_PACK_FN = _FORK_PACK_SHM_DIR = None
+        shutil.rmtree(shm_dir, ignore_errors=True)
+
+    packed_tbl = pa.concat_tables(tables) if tables else tbl.slice(0, 0)
+    return Dataset(packed_tbl)
+
+
 def coordinated_pack(
     dataset: Dataset,
     seq_length: int,
@@ -541,6 +622,16 @@ def coordinated_pack(
         raise ValueError(f"Invalid packing strategy {strategy!r}: TRL packs with one of {sorted(_TRL_PACKERS)}.")
     operation_name = f"packing the {split} split"
     documents = dataset.remove_columns("attention_mask") if "attention_mask" in dataset.column_names else dataset
+    if get_local_world_size() == 1 and _scratch_cache_dir is not None:
+        packed = _pack_fast_local(documents, seq_length, strategy, num_proc)
+        source_format = documents.format
+        added = [name for name in packed.column_names if name not in documents.column_names]
+        return packed.with_format(
+            source_format["type"],
+            columns=source_format["columns"] + added,
+            output_all_columns=source_format["output_all_columns"],
+            **source_format["format_kwargs"],
+        )
     # Wrapped rows once packed without ``seq_lengths``: a distinct name never serves those.
     cache_strategy = "wrapped_documents" if strategy == "wrapped" else strategy
     cache_file_name = packed_cache_file_name(documents, cache_strategy, seq_length, split)

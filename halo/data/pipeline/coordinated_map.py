@@ -622,7 +622,7 @@ def coordinated_pack(
         raise ValueError(f"Invalid packing strategy {strategy!r}: TRL packs with one of {sorted(_TRL_PACKERS)}.")
     operation_name = f"packing the {split} split"
     documents = dataset.remove_columns("attention_mask") if "attention_mask" in dataset.column_names else dataset
-    if get_local_world_size() == 1 and _scratch_cache_dir is not None:
+    if get_local_world_size() == 1:
         packed = _pack_fast_local(documents, seq_length, strategy, num_proc)
         source_format = documents.format
         added = [name for name in packed.column_names if name not in documents.column_names]

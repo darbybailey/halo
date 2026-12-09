@@ -384,7 +384,7 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
         and (not config.pack_sequences or _fast_check_packable_local(config))
     ):
         from halo.data.sources.paths import data_file_builder, parse_dataset_source
-        output_type, output_key = parse_dataset_destination(args.output)
+        output_type, _, output_key = parse_dataset_destination(args.output)
         src_type, _, src_key = parse_dataset_source(args.input)
         model_dir = _resolve_local_model_dir(config.model_name_or_path)
         if (

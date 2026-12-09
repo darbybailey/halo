@@ -211,13 +211,22 @@ def pack_bfd_arrow_u32_to_i32(
     nt = int(res.out_num_tokens)
     nd = int(res.out_num_docs)
 
-    ids_arr = pa.LargeListArray.from_arrays(
-        pa.array(out_offsets[: nb + 1], type=pa.int64()),
-        pa.array(out_values[:nt], type=pa.int32()),
+    offsets_np = np.ascontiguousarray(out_offsets[: nb + 1], dtype=np.int64)
+    values_np = np.ascontiguousarray(out_values[:nt], dtype=np.int32)
+    seq_offs_np = np.ascontiguousarray(out_seq_offsets[: nb + 1], dtype=np.int32)
+    seq_lens_np = np.ascontiguousarray(out_seq_lengths[:nd], dtype=np.int32)
+
+    ids_arr = pa.LargeListArray.from_buffers(
+        pa.large_list(pa.int32()),
+        nb,
+        [None, pa.py_buffer(offsets_np)],
+        children=[pa.Array.from_buffers(pa.int32(), nt, [None, pa.py_buffer(values_np)])],
     )
-    sl_arr = pa.ListArray.from_arrays(
-        pa.array(out_seq_offsets[: nb + 1], type=pa.int32()),
-        pa.array(out_seq_lengths[:nd], type=pa.int32()),
+    sl_arr = pa.ListArray.from_buffers(
+        pa.list_(pa.int32()),
+        nb,
+        [None, pa.py_buffer(seq_offs_np)],
+        children=[pa.Array.from_buffers(pa.int32(), nd, [None, pa.py_buffer(seq_lens_np)])],
     )
     return pa.Table.from_arrays([ids_arr, sl_arr], names=["input_ids", "seq_lengths"])
 

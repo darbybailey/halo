@@ -121,6 +121,11 @@ def _get_gt_tokenizer(model_dir: str) -> Any:
     tok = _GT_TOK_CACHE.get(model_dir)
     if tok is None:
         import gigatoken as gt
+        tok_json = os.path.join(model_dir, "tokenizer.json")
+    if os.path.isfile(tok_json):
+        with open(tok_json, "rb") as _f:
+            tok = gt.Tokenizer.from_json(_f.read())
+    else:
         tok = gt.Tokenizer(model_dir)
         _GT_TOK_CACHE[model_dir] = tok
     return tok
@@ -659,7 +664,7 @@ def run_cetris_direct_text_bake(
         num_out_rows = 0
         batch_rows = 1000
         # 4 macro-batches: overlap pack_bfd + IPC write behind gigatoken encode
-        n_groups = 8 if len(chunks) >= 8 else 1
+        n_groups = 4 if len(chunks) >= 8 else 1
         step = max(1, (len(chunks) + n_groups - 1) // n_groups)
         groups = [chunks[i : i + step] for i in range(0, len(chunks), step)]
 

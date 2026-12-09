@@ -338,8 +338,14 @@ int64_t cetris_bpe_build_bin(
     size_t long_pool_bytes = 0;
     if (ignore_merges || pretok_mode == PRETOK_GEMMA4) {
         for (uint32_t c = 0; c < n_vocab_cand; c++) {
-            uint32_t n = vocab_offs[c + 1] - vocab_offs[c];
-            if ((pretok_mode == PRETOK_GEMMA4 && n > 0) || (ignore_merges && n > 11)) {
+            uint32_t o0 = vocab_offs[c], o1 = vocab_offs[c + 1];
+            uint32_t n = o1 - o0;
+            if (pretok_mode == PRETOK_GEMMA4) {
+                if (n == 4 && (vocab_bytes[o0] & 0xF8u) == 0xF0u) {
+                    n_long++;
+                    long_pool_bytes += n;
+                }
+            } else if (ignore_merges && n > 11) {
                 n_long++;
                 long_pool_bytes += n;
             }
@@ -361,12 +367,12 @@ int64_t cetris_bpe_build_bin(
 
     int64_t n_direct = 0;
     uint32_t lpool_pos = 0;
-    for (uint32_t c = 0; c < n_vocab_cand; c++) {
-        uint32_t o0 = vocab_offs[c], o1 = vocab_offs[c + 1];
-        size_t n = (size_t)(o1 - o0);
-        const uint8_t *s = vocab_bytes + o0;
-        if (pretok_mode == PRETOK_GEMMA4) {
-            if (n > 0 && lht) {
+    if (pretok_mode == PRETOK_GEMMA4 && lht) {
+        for (uint32_t c = 0; c < n_vocab_cand; c++) {
+            uint32_t o0 = vocab_offs[c], o1 = vocab_offs[c + 1];
+            size_t n = (size_t)(o1 - o0);
+            const uint8_t *s = vocab_bytes + o0;
+            if (n == 4 && (s[0] & 0xF8u) == 0xF0u) {
                 uint32_t h32 = hash_bytes_full32(s, n);
                 uint32_t idx = h32 & long_mask;
                 while (lht[idx].len != 0) idx = (idx + 1u) & long_mask;
@@ -376,7 +382,89 @@ int64_t cetris_bpe_build_bin(
                 lht[idx].len = (uint32_t)n;
                 lht[idx].tok_id = vocab_ids[c];
                 lpool_pos += (uint32_t)n;
-                n_direct++;
+            }
+        }
+    }
+    tmp.bmp_to_id = bmp_to_id;
+    tmp.long_ht = lht;
+    tmp.long_mask = long_mask;
+    tmp.long_pool = lpool;
+
+    for (uint32_t c = 0; c < n_vocab_cand; c++) {
+        uint32_t o0 = vocab_offs[c], o1 = vocab_offs[c + 1];
+        size_t n = (size_t)(o1 - o0);
+        const uint8_t *s = vocab_bytes + o0;
+        if (pretok_mode == PRETOK_GEMMA4) {
+            if (n == 4 && (s[0] & 0xF8u) == 0xF0u) continue;
+            if (n >= 2 && n <= 11 && bmp_to_id) {
+                uint32_t ids[16];
+                size_t m = 0, pos = 0;
+                while (pos < n) {
+                    uint8_t c0 = s[pos];
+                    if (c0 < 0x80u) {
+                        uint32_t cp = (c0 == ' ') ? 0x2581u : (uint32_t)c0;
+                        uint32_t tid = bmp_to_id[cp];
+                        ids[m++] = (tid != 0xFFFFFFFFu) ? tid : byte_to_id[c0];
+                        pos++;
+                    } else {
+                        size_t st = 1;
+                        uint32_t cp = 0xFFFDu;
+                        if ((c0 & 0xE0u) == 0xC0u && n - pos >= 2) {
+                            st = 2; cp = ((uint32_t)(c0 & 0x1Fu) << 6) | (s[pos + 1] & 0x3Fu);
+                        } else if ((c0 & 0xF0u) == 0xE0u && n - pos >= 3) {
+                            st = 3; cp = ((uint32_t)(c0 & 0x0Fu) << 12) | ((uint32_t)(s[pos + 1] & 0x3Fu) << 6) | (s[pos + 2] & 0x3Fu);
+                        } else if ((c0 & 0xF8u) == 0xF0u && n - pos >= 4) {
+                            st = 4; cp = ((uint32_t)(c0 & 0x07u) << 18) | ((uint32_t)(s[pos + 1] & 0x3Fu) << 12) | ((uint32_t)(s[pos + 2] & 0x3Fu) << 6) | (s[pos + 3] & 0x3Fu);
+                        }
+                        uint32_t tid = 0xFFFFFFFFu;
+                        if (cp < 0x10000u) {
+                            tid = bmp_to_id[cp];
+                        } else if (lht) {
+                            uint32_t h32 = hash_bytes_full32(s + pos, st);
+                            uint32_t li = h32 & long_mask;
+                            for (;;) {
+                                uint32_t el = lht[li].len;
+                                if (el == 0) break;
+                                if (el == (uint32_t)st && lht[li].hash == h32 && memcmp(lpool + lht[li].off, s + pos, st) == 0) {
+                                    tid = lht[li].tok_id;
+                                    break;
+                                }
+                                li = (li + 1u) & long_mask;
+                            }
+                        }
+                        if (tid != 0xFFFFFFFFu) ids[m++] = tid;
+                        else { for (size_t k = 0; k < st; k++) ids[m++] = byte_to_id[s[pos + k]]; }
+                        pos += st;
+                    }
+                }
+                while (m > 1) {
+                    uint32_t best_r = 0xFFFFFFFFu, best_m = 0;
+                    size_t best_i = (size_t)-1;
+                    for (size_t i = 0; i + 1 < m; i++) {
+                        uint32_t r, mg;
+                        if (lookup_merge(&tmp, ids[i], ids[i + 1], &r, &mg) && r < best_r) {
+                            best_r = r; best_m = mg; best_i = i;
+                        }
+                    }
+                    if (best_i == (size_t)-1) break;
+                    ids[best_i] = best_m;
+                    if (best_i + 2 < m) memmove(&ids[best_i + 1], &ids[best_i + 2], (m - best_i - 2) * sizeof(uint32_t));
+                    m--;
+                }
+                if (m == 1 && ids[0] == vocab_ids[c]) {
+                    uint32_t idx = hash_bytes32(s, n) & direct_mask;
+                    int dup = 0;
+                    while (dht[idx].len != 0) {
+                        if (dht[idx].len == (uint8_t)n && memcmp(dht[idx].bytes, s, n) == 0) { dup = 1; break; }
+                        idx = (idx + 1u) & direct_mask;
+                    }
+                    if (!dup) {
+                        memcpy(dht[idx].bytes, s, n);
+                        dht[idx].len = (uint8_t)n;
+                        dht[idx].tok_id = vocab_ids[c];
+                        n_direct++;
+                    }
+                }
             }
             continue;
         }
@@ -466,7 +554,7 @@ int64_t cetris_bpe_build_bin(
     BpeHeader hdr;
     memset(&hdr, 0, sizeof(hdr));
     hdr.magic = 0x43425045u;
-    hdr.version = 7u;
+    hdr.version = 8u;
     hdr.ht_mask = ht_mask;
     hdr.n_special = n_special;
     hdr.direct_mask = direct_mask;
@@ -521,7 +609,7 @@ CetrisBpe *cetris_bpe_open(const char *path) {
     madvise(base, (size_t)st.st_size, MADV_WILLNEED);
 
     const BpeHeader *hdr = (const BpeHeader *)base;
-    if (hdr->magic != 0x43425045u || hdr->version != 7u || hdr->hash_mode != (uint32_t)HASH_MODE) {
+    if (hdr->magic != 0x43425045u || hdr->version != 8u || hdr->hash_mode != (uint32_t)HASH_MODE) {
         munmap(base, (size_t)st.st_size);
         return NULL;
     }
@@ -1270,12 +1358,63 @@ static inline HeapItem heap_pop(HeapItem *h, size_t *len) {
     return top;
 }
 
-static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t len,
-                                  U32Vec *out, GemmaScratch *gs) {
-    if (len == 0) return;
+static void encode_gemma4_piece_slow(const CetrisBpe *bpe, const uint8_t *s, size_t len,
+                                     U32Vec *out, PieceCacheEntry *pe, uint32_t ph, GemmaScratch *gs) {
     const uint32_t *bmp = bpe->bmp_to_id;
     const uint32_t *b2id = bpe->byte_to_id;
 
+    /* Fast register/L1 stack path for short word pieces (n <= 48) */
+    if (__builtin_expect(len <= 48, 1)) {
+        uint32_t ids[64];
+        size_t n = 0, pos = 0;
+        while (pos < len) {
+            uint8_t c0 = s[pos];
+            if (__builtin_expect(c0 < 0x80u, 1)) {
+                uint32_t cp = (c0 == ' ') ? 0x2581u : (uint32_t)c0;
+                uint32_t tid = bmp[cp];
+                ids[n++] = (tid != 0xFFFFFFFFu) ? tid : b2id[c0];
+                pos++;
+            } else {
+                size_t st = 0;
+                uint32_t cp = decode_utf8(s + pos, len - pos, &st);
+                uint32_t tid = 0xFFFFFFFFu;
+                if (cp < 0x10000u) tid = bmp[cp];
+                else lookup_direct_long(bpe, s + pos, st, &tid);
+                if (tid != 0xFFFFFFFFu) ids[n++] = tid;
+                else { for (size_t k = 0; k < st; k++) ids[n++] = b2id[s[pos + k]]; }
+                pos += st;
+            }
+        }
+        size_t m = n;
+        while (m > 1) {
+            uint32_t best_r = 0xFFFFFFFFu, best_m = 0;
+            size_t best_i = (size_t)-1;
+            for (size_t i = 0; i + 1 < m; i++) {
+                uint32_t r, mg;
+                if (lookup_merge(bpe, ids[i], ids[i + 1], &r, &mg) && r < best_r) {
+                    best_r = r; best_m = mg; best_i = i;
+                }
+            }
+            if (best_i == (size_t)-1) break;
+            ids[best_i] = best_m;
+            if (best_i + 2 < m) memmove(&ids[best_i + 1], &ids[best_i + 2], (m - best_i - 2) * sizeof(uint32_t));
+            m--;
+        }
+        if (pe && m <= 2) {
+            pe->hash = ph;
+            pe->len = (uint8_t)len;
+            pe->n_toks = (uint8_t)m;
+            pe->toks[0] = ids[0];
+            if (m == 2) pe->toks[1] = ids[1];
+            memcpy(pe->bytes, s, len);
+        }
+        vec_ensure(out, m);
+        memcpy(out->data + out->len, ids, m * sizeof(uint32_t));
+        out->len += m;
+        return;
+    }
+
+    /* Long piece fallback: O(N log N) version-checked min-heap BPE */
     gemma_scratch_ensure(gs, len + 16);
     uint32_t *ids = gs->ids;
     size_t n = 0, pos = 0;
@@ -1285,7 +1424,7 @@ static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
             ids = gs->ids;
         }
         uint8_t c0 = s[pos];
-        if (__builtin_expect(c0 < 0x80, 1)) {
+        if (__builtin_expect(c0 < 0x80u, 1)) {
             uint32_t cp = (c0 == ' ') ? 0x2581u : (uint32_t)c0;
             uint32_t tid = bmp[cp];
             ids[n++] = (tid != 0xFFFFFFFFu) ? tid : b2id[c0];
@@ -1296,15 +1435,11 @@ static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
             uint32_t tid = 0xFFFFFFFFu;
             if (cp < 0x10000u) tid = bmp[cp];
             else lookup_direct_long(bpe, s + pos, st, &tid);
-            if (tid != 0xFFFFFFFFu) {
-                ids[n++] = tid;
-            } else {
-                for (size_t k = 0; k < st; k++) ids[n++] = b2id[s[pos + k]];
-            }
+            if (tid != 0xFFFFFFFFu) ids[n++] = tid;
+            else { for (size_t k = 0; k < st; k++) ids[n++] = b2id[s[pos + k]]; }
             pos += st;
         }
     }
-
     if (n == 0) return;
     if (n == 1) { vec_push(out, ids[0]); return; }
 
@@ -1335,7 +1470,6 @@ static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
             ver[i] != top.ver_i || ver[j] != top.ver_j) {
             continue;
         }
-
         ids[i] = top.merged;
         ver[i]++;
         alive[j] = 0;
@@ -1369,12 +1503,81 @@ static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
     out->len += emitted;
 }
 
+static inline void encode_gemma4_piece(const CetrisBpe *bpe, const uint8_t *s, size_t n,
+                                       U32Vec *out, PieceCacheEntry *pcache, GemmaScratch *gs, BpeStats *st) {
+    (void)st;
+    if (__builtin_expect(n == 1 && s[0] < 0x80u, 0)) {
+        uint32_t cp = (s[0] == ' ') ? 0x2581u : (uint32_t)s[0];
+        uint32_t tid = bpe->bmp_to_id[cp];
+        vec_push(out, (tid != 0xFFFFFFFFu) ? tid : bpe->byte_to_id[s[0]]);
+        return;
+    }
+    uint32_t ph = 0;
+    PieceCacheEntry *pe = NULL;
+    if (__builtin_expect(n <= 18, 1)) {
+        ph = hash_bytes32(s, n);
+#if PCACHE_BITS > 0
+        pe = &pcache[ph & PCACHE_MASK];
+        if (__builtin_expect(pe->hash == ph && pe->len == (uint8_t)n &&
+                             bytes_eq_short(pe->bytes, s, n), 1)) {
+            uint8_t m = pe->n_toks;
+            vec_ensure(out, m);
+            out->data[out->len] = pe->toks[0];
+            if (m == 2) out->data[out->len + 1] = pe->toks[1];
+            out->len += m;
+            return;
+        }
+#else
+        (void)pcache;
+#endif
+        if (__builtin_expect(n <= 11, 1)) {
+            uint32_t tid;
+            if (__builtin_expect(lookup_direct11(bpe, s, n, ph, &tid), 1)) {
+#if PCACHE_BITS > 0 && PCACHE_STORE_DIRECT
+                pe->hash = ph;
+                pe->len = (uint8_t)n;
+                pe->n_toks = 1;
+                pe->toks[0] = tid;
+                memcpy(pe->bytes, s, n);
+#endif
+                vec_push(out, tid);
+                return;
+            }
+        }
+    }
+    encode_gemma4_piece_slow(bpe, s, n, out, pe, ph, gs);
+}
+
+static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t len,
+                                  U32Vec *out, PieceCacheEntry *pcache, GemmaScratch *gs, BpeStats *st) {
+    /* Lossless barrier split: proven 0 merges cross non-\n -> \n* and only ('>', '▁</') crosses non-▁ -> ▁* */
+    size_t pos = 0;
+    while (pos < len) {
+        size_t p_end = pos + 1;
+        while (p_end < len) {
+            uint8_t c = s[p_end];
+            if (c == ' ') {
+                uint8_t prev_c = s[p_end - 1];
+                if (prev_c != ' ' && prev_c != '>' &&
+                    !(p_end >= 3 && s[p_end - 3] == 0xE2 && s[p_end - 2] == 0x96 && prev_c == 0x81)) {
+                    break;
+                }
+            } else if (c == '\n') {
+                if (s[p_end - 1] != '\n') break;
+            }
+            p_end++;
+        }
+        encode_gemma4_piece(bpe, s + pos, p_end - pos, out, pcache, gs, st);
+        pos = p_end;
+    }
+}
+
 static void encode_segment(const CetrisBpe *bpe, const uint8_t *s, size_t len,
                            U32Vec *out, PieceCacheEntry *pcache, GemmaScratch *gs, BpeStats *st) {
     size_t pos = 0;
     uint32_t mode = bpe->pretok_mode;
     if (mode == PRETOK_GEMMA4) {
-        encode_segment_gemma4(bpe, s, len, out, gs);
+        encode_segment_gemma4(bpe, s, len, out, pcache, gs, st);
         return;
     }
     if (mode == PRETOK_QWEN3) {
@@ -1493,7 +1696,7 @@ typedef struct {
 void cetris_bpe_thread_ctx_init(const CetrisBpe *bpe, int tid, CetrisBpeThreadCtx *ctx) {
     memset(ctx, 0, sizeof(*ctx));
 #if PCACHE_BITS > 0
-    if (bpe->pretok_mode != PRETOK_GEMMA4) {
+    if (1) {
         if (bpe->pcaches && tid >= 0 && tid < 32) {
             ctx->pcache = bpe->pcaches[tid];
             if (!ctx->pcache) {

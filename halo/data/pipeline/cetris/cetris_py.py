@@ -255,7 +255,7 @@ def _load_bpe_lib() -> ctypes.CDLL:
         return _BPE_LIB
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
     pq_src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_engine_v7_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_engine_v8_{os.getuid()}.so"
     latest_mtime = max(bpe_src.stat().st_mtime, pq_src.stat().st_mtime)
     if not so_path.exists() or so_path.stat().st_mtime < latest_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
@@ -353,9 +353,9 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
         key = hashlib.sha256(
             f"{os.path.realpath(tok_json)}:{st.st_size}:{st.st_mtime_ns}".encode()
         ).hexdigest()[:16]
-        bin_path = f"/tmp/cetris_bpe_v7_{os.getuid()}_{key}.bin"
-        meta_path = f"/tmp/cetris_bpe_v7_{os.getuid()}_{key}.meta.json"
-        unsup_path = f"/tmp/cetris_bpe_v7_{os.getuid()}_{key}.unsupported"
+        bin_path = f"/tmp/cetris_bpe_v8_{os.getuid()}_{key}.bin"
+        meta_path = f"/tmp/cetris_bpe_v8_{os.getuid()}_{key}.meta.json"
+        unsup_path = f"/tmp/cetris_bpe_v8_{os.getuid()}_{key}.unsupported"
         if os.path.isfile(unsup_path):
             return None
 
@@ -447,12 +447,19 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
                             cur += len(raw)
                             v_offs.append(cur)
                             v_ids.append(tid)
+                    elif " " not in tok_str and not (tok_str.startswith("<0x") and tok_str.endswith(">") and len(tok_str) == 6):
+                        raw = tok_str.replace("\u2581", " ").encode("utf-8")
+                        if 2 <= len(raw) <= 11:
+                            v_chunks.append(raw)
+                            cur += len(raw)
+                            v_offs.append(cur)
+                            v_ids.append(tid)
                 vocab_bytes = b"".join(v_chunks)
                 vocab_offs = np.array(v_offs, dtype=np.uint32)
                 vocab_ids = np.array(v_ids, dtype=np.uint32)
                 ucat_bytes = bytes(557056)
                 ht_bits = 21 if len(merges) > 450000 else 20
-                direct_bits = 10
+                direct_bits = 19
                 bmp_ptr = bmp_to_id.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32))
             else:
                 bs = (
@@ -974,7 +981,6 @@ def run_cetris_direct_text_bake(
             ch = []
             dst_ptrs = (ctypes.c_void_p * n_chunks)()
             for i in range(n_chunks):
-                ln = int(c_chunks[i].len)
                 if ln > 0:
                     buf = _pybytes_alloc(None, ln)
                     ch.append(buf)
@@ -1072,9 +1078,6 @@ def run_cetris_direct_text_bake(
                 with ThreadPoolExecutor(max_workers=1) as w_ex:
                     for gi, grp in enumerate(groups):
                         if bpe_info is not None:
-                            g_n = len(grp)
-                            g_ptrs = (ctypes.c_void_p * g_n)(*(int(c_chunks[i].ptr) for i in grp))
-                            g_lens = (ctypes.c_int64 * g_n)(*(int(c_chunks[i].len) for i in grp))
                             out_toks = ctypes.c_void_p(0)
                             out_offs = ctypes.c_void_p(0)
                             out_ndocs = ctypes.c_size_t(0)

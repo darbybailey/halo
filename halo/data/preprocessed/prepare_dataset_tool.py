@@ -369,6 +369,47 @@ def bake(
 
 
 def run_dataset_preparation(args: PrepareDatasetArguments, config: PreprocessingConfig) -> None:
+    if (
+        not args.dry_run
+        and not args.test_size
+        and not config.is_vlm
+        and config.mode == "text"
+        and not config.train_on_completions_only
+        and not config.trust_remote_code
+        and not config.eos_token
+        and not config.pad_token
+        and not config.bos_token
+        and not config.chat_template
+        and config.num_shards == 1
+        and (not config.pack_sequences or _fast_check_packable_local(config))
+    ):
+        from halo.data.sources.paths import data_file_builder, parse_dataset_source
+        output_type, output_key = parse_dataset_destination(args.output)
+        src_type, _, src_key = parse_dataset_source(args.input)
+        model_dir = _resolve_local_model_dir(config.model_name_or_path)
+        if (
+            output_type == "local"
+            and src_type == "local"
+            and data_file_builder(src_key) == "parquet"
+            and os.path.isfile(src_key)
+            and model_dir
+            and os.path.exists(os.path.join(model_dir, "tokenizer.json"))
+        ):
+            from halo.data.pipeline.cetris.cetris_py import run_cetris_direct_text_bake
+            if run_cetris_direct_text_bake(
+                src_key,
+                os.path.abspath(output_key),
+                config.model_name_or_path,
+                model_dir,
+                text_field=config.text_field,
+                max_length=config.max_length,
+                pack_sequences=config.pack_sequences,
+                packing_strategy=config.packing_strategy,
+                append_eos=config.append_eos,
+                num_proc=config.num_proc or bake_num_proc(),
+                overwrite=args.overwrite,
+            ):
+                return
     """Refused under a multi-process launch and while another run bakes the same output; a dry run stops after the
     summary. The destination is checked before the input loads; a local output is baked beside it and swapped in."""
     state = PartialState()

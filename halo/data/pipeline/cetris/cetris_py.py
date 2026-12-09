@@ -511,3 +511,215 @@ def tokenize_and_maybe_pack_cetris(
         )
 
     return Dataset(table)
+
+
+def run_cetris_direct_text_bake(
+    parquet_path: str,
+    dest: str,
+    model_name_or_path: str,
+    model_dir: str,
+    *,
+    text_field: str = "text",
+    max_length: int = 4096,
+    pack_sequences: bool = True,
+    packing_strategy: str = "bfd",
+    append_eos: bool = True,
+    num_proc: int = 16,
+    overwrite: bool = False,
+) -> bool:
+    """Direct in-process Cetris text bake for run_dataset_preparation (skips Dataset/bake overhead)."""
+    import datetime
+    import json
+    import shutil
+    from concurrent.futures import ThreadPoolExecutor
+    import pyarrow.parquet as pq
+    from halo.data.preprocessed.metadata import PREPROCESSING_VERSION
+
+    if os.path.exists(dest) and not overwrite:
+        raise FileExistsError(f"Output path already exists: {dest}. Use --overwrite to replace.")
+    if pack_sequences and (packing_strategy != "bfd" or max_length > 4096):
+        return False
+
+    os.environ.setdefault("RAYON_NUM_THREADS", str(num_proc))
+    pf = pq.ParquetFile(parquet_path)
+    md = pf.metadata
+    if md.num_row_groups != 1 or text_field not in pf.schema_arrow.names:
+        return False
+    rg = md.row_group(0)
+    col = next((rg.column(i) for i in range(rg.num_columns) if rg.column(i).path_in_schema == text_field), None)
+    if col is None or col.compression != "SNAPPY":
+        return False
+    start_off = col.dictionary_page_offset if col.has_dictionary_page else col.data_page_offset
+    num_rows = int(rg.num_rows)
+    n_chunks = max(16, num_proc * 2)
+
+    pq_lib = _load_pq_lib()
+    c_chunks = (_CetrisByteChunk * n_chunks)()
+
+    def _decode_pq() -> int:
+        return pq_lib.cetris_decode_parquet_snappy_chunks(
+            parquet_path.encode("utf-8"),
+            int(start_off),
+            int(col.total_compressed_size),
+            num_rows,
+            0xFF,
+            n_chunks,
+            num_proc,
+            c_chunks,
+        )
+
+    # Overlapped startup: 16-thread page-aligned Snappy Parquet decode || gt.Tokenizer init
+    with ThreadPoolExecutor(max_workers=1) as ex:
+        pq_fut = ex.submit(_decode_pq)
+        gt_tok = _get_gt_tokenizer(model_dir)
+        rc = pq_fut.result()
+
+    if rc != 0:
+        return False
+
+    try:
+        use_mv = _gt_accepts_memoryview(gt)
+        if use_mv:
+            chunks = [
+                memoryview((ctypes.c_char * c_chunks[i].len).from_address(c_chunks[i].ptr)).cast("B")
+                for i in range(n_chunks) if c_chunks[i].len > 0
+            ]
+        else:
+            chunks = [
+                ctypes.string_at(c_chunks[i].ptr, c_chunks[i].len)
+                for i in range(n_chunks) if c_chunks[i].len > 0
+            ]
+        ak_out = gt_tok.encode_batch(gt.BytesSource(chunks, separator=b"\xff"))
+    finally:
+        pq_lib.cetris_free_chunks(c_chunks, n_chunks)
+
+    pa_arr = ak.to_arrow(ak_out, extensionarray=False)
+
+    eos_id = None
+    if append_eos:
+        cfg_path = os.path.join(model_dir, "config.json")
+        if os.path.exists(cfg_path):
+            raw_eos = json.loads(open(cfg_path).read()).get("eos_token_id")
+            eos_id = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
+        if eos_id is None:
+            tc_path = os.path.join(model_dir, "tokenizer_config.json")
+            if os.path.exists(tc_path):
+                tc = json.loads(open(tc_path).read())
+                eos_tok = tc.get("eos_token")
+                if isinstance(eos_tok, dict):
+                    eos_tok = eos_tok.get("content")
+                if isinstance(eos_tok, str):
+                    eos_id = gt_tok.vocab().get(eos_tok)
+        if eos_id is not None:
+            eos_id = int(eos_id)
+
+    if pack_sequences:
+        table = pack_bfd_arrow_u32_to_i32(pa_arr, seq_length=max_length, eos_id=eos_id, batch_rows=1000, num_threads=num_proc)
+    else:
+        table = append_eos_arrow_u32_to_i32(pa_arr, eos_id=eos_id, num_threads=num_proc)
+
+    num_out_rows = table.num_rows
+    parent = os.path.dirname(dest) or "."
+    os.makedirs(parent, exist_ok=True)
+    staged = f"{dest}.cetris_staging_{os.getpid()}"
+    if os.path.exists(staged):
+        shutil.rmtree(staged, ignore_errors=True)
+    try:
+        train_dir = os.path.join(staged, "train")
+        os.makedirs(train_dir, exist_ok=True)
+        arrow_path = os.path.join(train_dir, "data-00000-of-00001.arrow")
+        with pa.OSFile(arrow_path, "wb") as sink:
+            with pa.ipc.new_stream(sink, table.schema) as writer:
+                writer.write_table(table)
+
+        with open(os.path.join(staged, "dataset_dict.json"), "w") as f:
+            json.dump({"splits": ["train"]}, f)
+
+        features = {"input_ids": {"feature": {"dtype": "int32", "_type": "Value"}, "_type": "LargeList"}}
+        if pack_sequences:
+            features["seq_lengths"] = {"feature": {"dtype": "int32", "_type": "Value"}, "_type": "Sequence"}
+
+        arrow_bytes = os.path.getsize(arrow_path)
+        ds_info = {
+            "builder_name": None,
+            "citation": "",
+            "config_name": None,
+            "dataset_name": None,
+            "dataset_size": arrow_bytes,
+            "description": "",
+            "download_checksums": None,
+            "download_size": None,
+            "features": features,
+            "homepage": "",
+            "license": "",
+            "size_in_bytes": None,
+            "splits": {"train": {"name": "train", "num_bytes": arrow_bytes, "num_examples": num_out_rows}},
+            "version": None,
+        }
+        with open(os.path.join(train_dir, "dataset_info.json"), "w") as f:
+            json.dump(ds_info, f)
+
+        state = {
+            "_data_files": [{"filename": "data-00000-of-00001.arrow"}],
+            "_fingerprint": "cetris_fast_v3",
+            "_format_columns": None,
+            "_format_kwargs": {},
+            "_format_type": None,
+            "_output_all_columns": False,
+            "_split": "train",
+        }
+        with open(os.path.join(train_dir, "state.json"), "w") as f:
+            json.dump(state, f)
+
+        meta = {
+            "version": PREPROCESSING_VERSION,
+            "preprocessed": True,
+            "model_name": model_name_or_path,
+            "tokenizer_vocab_size": int(gt_tok.vocab_size),
+            "rendered_chat_template": None,
+            "eos_token_ids": None,
+            "final_turn_closer_ids": None,
+            "max_length": max_length,
+            "packed": pack_sequences,
+            "packing_strategy": packing_strategy if pack_sequences else None,
+            "train_on_completions_only": False,
+            "is_vlm": False,
+            "has_pixel_values": False,
+            "num_shards": 1,
+            "total_train_examples": num_out_rows,
+            "total_test_examples": 0,
+            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "config": {
+                "model_name_or_path": model_name_or_path,
+                "max_length": max_length,
+                "mode": "text",
+                "text_field": text_field,
+                "append_eos": append_eos,
+                "pack_sequences": pack_sequences,
+                "packing_strategy": packing_strategy,
+                "train_on_completions_only": False,
+                "num_shards": 1,
+                "num_proc": num_proc,
+                "tokenizer_backend": "gigatoken",
+                "is_vlm": False,
+            },
+        }
+        with open(os.path.join(staged, "metadata.json"), "w") as f:
+            json.dump(meta, f, indent=2)
+
+        if os.path.exists(dest):
+            prev = f"{dest}.cetris_prev_{os.getpid()}"
+            os.rename(dest, prev)
+            try:
+                os.rename(staged, dest)
+            except OSError:
+                os.rename(prev, dest)
+                raise
+            shutil.rmtree(prev, ignore_errors=True)
+        else:
+            os.rename(staged, dest)
+    except BaseException:
+        shutil.rmtree(staged, ignore_errors=True)
+        raise
+
+    return True

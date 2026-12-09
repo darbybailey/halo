@@ -59,7 +59,7 @@ _DEFAULT_DATA_SEED = 42
 _UNDECLARED = object()
 
 
-def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
+def load_dataset_from_source(path: str, columns: list[str] | None = None) -> Dataset | DatasetDict:
     """S3 URI, Hub (``id:config`` suffix) or local path, auto-detected."""
     source_type, _bucket, key = parse_dataset_source(path)
 
@@ -92,7 +92,7 @@ def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
             logger.info(f"Loading dataset from local {'file' if builder else 'path'}: {key}")
         try:
             if builder == "parquet" and os.path.isfile(key):
-                return DatasetDict({"train": Dataset(pq.read_table(key))})
+                return DatasetDict({"train": Dataset(pq.read_table(key, columns=columns, use_threads=True))})
             if builder is not None:
                 return load_dataset(builder, data_files=key, keep_in_memory=False)
             return load_from_disk(key, keep_in_memory=False)

@@ -1,0 +1,316 @@
+"""Cetris v2: 16-thread Arrow->bytearray scatter + gigatoken BytesSource + 2-phase C BFD."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+
+_LIB: ctypes.CDLL | None = None
+_GT_TOK_CACHE: dict[str, Any] = {}
+
+
+class _ArrowStrChunk(ctypes.Structure):
+    _fields_ = [
+        ("data", ctypes.c_void_p),
+        ("offsets", ctypes.c_void_p),
+        ("offset", ctypes.c_int64),
+        ("length", ctypes.c_int64),
+        ("is_large", ctypes.c_int32),
+    ]
+
+
+class _CetrisPackFullResult(ctypes.Structure):
+    _fields_ = [
+        ("out_values", ctypes.POINTER(ctypes.c_int32)),
+        ("out_offsets", ctypes.POINTER(ctypes.c_int64)),
+        ("out_seq_lengths", ctypes.POINTER(ctypes.c_int32)),
+        ("out_seq_offsets", ctypes.POINTER(ctypes.c_int32)),
+        ("out_num_bins", ctypes.c_int64),
+        ("out_num_tokens", ctypes.c_int64),
+        ("out_num_docs", ctypes.c_int64),
+    ]
+
+
+def _load_lib() -> ctypes.CDLL:
+    global _LIB
+    if _LIB is not None:
+        return _LIB
+
+    src = Path(__file__).with_name("cetris_core.c")
+    so_path = Path(tempfile.gettempdir()) / f"libcetris_v2_{os.getuid()}.so"
+    if not so_path.exists() or so_path.stat().st_mtime < src.stat().st_mtime:
+        tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
+        subprocess.run(
+            ["gcc", "-O2", "-pthread", "-shared", "-fPIC", str(src), "-o", str(tmp_so)],
+            check=True,
+        )
+        os.replace(tmp_so, so_path)
+
+    lib = ctypes.CDLL(str(so_path))
+
+    lib.cetris_measure_arrow_strings.argtypes = [
+        ctypes.POINTER(_ArrowStrChunk),
+        ctypes.c_int32,
+        ctypes.POINTER(ctypes.c_int64),
+        ctypes.POINTER(ctypes.c_int64),
+    ]
+    lib.cetris_measure_arrow_strings.restype = ctypes.c_int64
+
+    lib.cetris_scatter_arrow_strings_mt.argtypes = [
+        ctypes.POINTER(_ArrowStrChunk),
+        ctypes.c_int32,
+        ctypes.c_void_p,
+        ctypes.c_int64,
+        ctypes.c_uint8,
+        ctypes.c_int32,
+    ]
+    lib.cetris_scatter_arrow_strings_mt.restype = ctypes.c_int
+
+    lib.cetris_append_eos_u32_to_i32_mt.argtypes = [
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_int64),
+        ctypes.c_int64,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.POINTER(ctypes.c_int32),
+        ctypes.POINTER(ctypes.c_int64),
+    ]
+    lib.cetris_append_eos_u32_to_i32_mt.restype = ctypes.c_int
+
+    lib.cetris_pack_bfd_u32_to_i32_mt.argtypes = [
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_int64),
+        ctypes.c_int64,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.POINTER(_CetrisPackFullResult),
+    ]
+    lib.cetris_pack_bfd_u32_to_i32_mt.restype = ctypes.c_int
+
+    _LIB = lib
+    return lib
+
+
+def _resolve_model_dir(tokenizer: Any) -> str | None:
+    name_or_path = getattr(tokenizer, "name_or_path", None)
+    if name_or_path:
+        p = Path(name_or_path)
+        if (p / "tokenizer.json").exists():
+            return str(p)
+        hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
+        repo_dir = hf_home / "hub" / f"models--{str(name_or_path).replace('/', '--')}" / "snapshots"
+        if repo_dir.exists():
+            for snap in sorted(repo_dir.iterdir(), reverse=True):
+                if (snap / "tokenizer.json").exists():
+                    return str(snap)
+    return None
+
+
+def _get_gt_tokenizer(model_dir: str) -> Any:
+    tok = _GT_TOK_CACHE.get(model_dir)
+    if tok is None:
+        import gigatoken as gt
+        tok = gt.Tokenizer(model_dir)
+        _GT_TOK_CACHE[model_dir] = tok
+    return tok
+
+
+def _extract_u32_i64_ptrs(pa_arr: pa.LargeListArray):
+    num_rows = len(pa_arr)
+    offsets_buf = pa_arr.offsets.buffers()[1]
+    values_buf = pa_arr.values.buffers()[1]
+    in_offsets = np.frombuffer(offsets_buf, dtype=np.int64, count=num_rows + 1)
+    total_tokens = int(in_offsets[num_rows])
+    in_values = np.frombuffer(values_buf, dtype=np.uint32, count=total_tokens)
+    return in_values, in_offsets, num_rows, total_tokens
+
+
+def append_eos_arrow_u32_to_i32(
+    pa_arr: pa.LargeListArray,
+    eos_id: int | None,
+    num_threads: int = 16,
+) -> pa.Table:
+    lib = _load_lib()
+    in_values, in_offsets, num_rows, total_tokens = _extract_u32_i64_ptrs(pa_arr)
+    append_eos = 1 if eos_id is not None else 0
+    out_total = total_tokens + (num_rows if append_eos else 0)
+
+    out_values = np.empty(max(1, out_total), dtype=np.int32)
+    out_offsets = np.empty(num_rows + 1, dtype=np.int64)
+
+    rc = lib.cetris_append_eos_u32_to_i32_mt(
+        in_values.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+        in_offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+        num_rows,
+        int(eos_id or 0),
+        append_eos,
+        num_threads,
+        out_values.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+        out_offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+    )
+    if rc != 0:
+        raise RuntimeError(f"cetris_append_eos_u32_to_i32_mt failed with rc={rc}")
+
+    arr = pa.LargeListArray.from_arrays(
+        pa.array(out_offsets, type=pa.int64()),
+        pa.array(out_values[:out_total], type=pa.int32()),
+    )
+    return pa.Table.from_arrays([arr], names=["input_ids"])
+
+
+def pack_bfd_arrow_u32_to_i32(
+    pa_arr: pa.LargeListArray,
+    seq_length: int,
+    eos_id: int | None,
+    batch_rows: int = 1000,
+    num_threads: int = 16,
+) -> pa.Table:
+    lib = _load_lib()
+    in_values, in_offsets, num_rows, total_tokens = _extract_u32_i64_ptrs(pa_arr)
+    append_eos = 1 if eos_id is not None else 0
+    max_tokens = total_tokens + (num_rows if append_eos else 0)
+
+    out_values = np.empty(max(1, max_tokens), dtype=np.int32)
+    out_offsets = np.empty(num_rows + 1, dtype=np.int64)
+    out_seq_lengths = np.empty(max(1, num_rows), dtype=np.int32)
+    out_seq_offsets = np.empty(num_rows + 1, dtype=np.int32)
+
+    res = _CetrisPackFullResult(
+        out_values.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+        out_offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+        out_seq_lengths.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+        out_seq_offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+        0, 0, 0,
+    )
+    rc = lib.cetris_pack_bfd_u32_to_i32_mt(
+        in_values.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+        in_offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+        num_rows,
+        batch_rows,
+        seq_length,
+        int(eos_id or 0),
+        append_eos,
+        num_threads,
+        ctypes.byref(res),
+    )
+    if rc != 0:
+        raise RuntimeError(f"cetris_pack_bfd_u32_to_i32_mt failed with rc={rc}")
+
+    nb = int(res.out_num_bins)
+    nt = int(res.out_num_tokens)
+    nd = int(res.out_num_docs)
+
+    ids_arr = pa.LargeListArray.from_arrays(
+        pa.array(out_offsets[: nb + 1], type=pa.int64()),
+        pa.array(out_values[:nt], type=pa.int32()),
+    )
+    sl_arr = pa.ListArray.from_arrays(
+        pa.array(out_seq_offsets[: nb + 1], type=pa.int32()),
+        pa.array(out_seq_lengths[:nd], type=pa.int32()),
+    )
+    return pa.Table.from_arrays([ids_arr, sl_arr], names=["input_ids", "seq_lengths"])
+
+
+def tokenize_and_maybe_pack_cetris(
+    dataset: Any,
+    tokenizer: Any,
+    config: Any,
+    num_threads: int = 16,
+) -> Any | None:
+    """Fast path: 16-thread C Arrow->bytearray + gigatoken BytesSource + 2-phase C BFD."""
+    if getattr(config, "is_vlm", False) or getattr(config, "mode", None) != "text":
+        return None
+    if getattr(config, "train_on_completions_only", False):
+        return None
+    pack = bool(getattr(config, "pack_sequences", False))
+    if pack and (getattr(config, "packing_strategy", None) != "bfd" or getattr(config, "max_length", 0) > 4096):
+        return None
+
+    model_dir = _resolve_model_dir(tokenizer)
+    if model_dir is None:
+        return None
+
+    try:
+        import awkward as ak
+        import gigatoken as gt
+        from datasets import Dataset
+    except Exception:
+        return None
+
+    text_field = getattr(config, "text_field", "text")
+    if text_field not in dataset.column_names:
+        return None
+
+    col = dataset.data.column(text_field)
+    chunks_py = col.chunks if isinstance(col, pa.ChunkedArray) else [col]
+    c_chunks = (_ArrowStrChunk * len(chunks_py))()
+    keepalive = []
+    for idx, ch in enumerate(chunks_py):
+        if ch.null_count > 0:
+            return None
+        is_large = 1 if pa.types.is_large_string(ch.type) else 0
+        if not is_large and not pa.types.is_string(ch.type):
+            return None
+        bufs = ch.buffers()
+        keepalive.append(bufs)
+        c_chunks[idx] = _ArrowStrChunk(
+            data=bufs[2].address if bufs[2] is not None else 0,
+            offsets=bufs[1].address if bufs[1] is not None else 0,
+            offset=int(ch.offset),
+            length=len(ch),
+            is_large=is_large,
+        )
+
+    lib = _load_lib()
+    total_rows = ctypes.c_int64(0)
+    empty_rows = ctypes.c_int64(0)
+    out_size = lib.cetris_measure_arrow_strings(
+        c_chunks, len(chunks_py), ctypes.byref(total_rows), ctypes.byref(empty_rows)
+    )
+    if out_size < 0 or empty_rows.value > 0:
+        return None
+
+    buf = bytearray(out_size)
+    if out_size > 0:
+        dst_ptr = ctypes.addressof((ctypes.c_char * out_size).from_buffer(buf))
+        rc = lib.cetris_scatter_arrow_strings_mt(
+            c_chunks, len(chunks_py), dst_ptr, out_size, 0xFF, num_threads
+        )
+        if rc != 0:
+            return None
+
+    os.environ.setdefault("RAYON_NUM_THREADS", str(num_threads))
+    gt_tok = _get_gt_tokenizer(model_dir)
+    ak_out = gt_tok.encode_batch(gt.BytesSource(buf, separator=b"\xff"))
+    del buf
+
+    pa_arr = ak.to_arrow(ak_out, extensionarray=False)
+    eos_id = getattr(tokenizer, "eos_token_id", None) if getattr(config, "add_eos_token", True) else None
+
+    if pack:
+        table = pack_bfd_arrow_u32_to_i32(
+            pa_arr,
+            seq_length=int(config.max_length),
+            eos_id=eos_id,
+            batch_rows=1000,
+            num_threads=num_threads,
+        )
+    else:
+        table = append_eos_arrow_u32_to_i32(
+            pa_arr,
+            eos_id=eos_id,
+            num_threads=num_threads,
+        )
+
+    return Dataset(table)

@@ -126,18 +126,30 @@ def _tokenize_splits(
 ) -> dict[str, Dataset]:
     tokenize = tokenize_vlm_dataset if config.is_vlm else tokenize_dataset
     tokenized = {}
+    from halo.data.pipeline.cetris.cetris_py import tokenize_and_maybe_pack_cetris
+    from halo.data.pipeline.coordinated_map import get_local_world_size
+
     for split, split_data in splits.items():
         if split_data is None:
             continue
-        rows = tokenize(split_data, tokenizer_or_processor, config, split, eos_token_ids=eos_token_ids)
-        if config.pack_sequences:
-            rows = coordinated_pack(
-                rows,
-                seq_length=config.max_length,
-                strategy=config.packing_strategy,
-                split=split,
-                num_proc=resolve_map_num_proc(config.num_proc),
+        rows = None
+        if get_local_world_size() == 1:
+            rows = tokenize_and_maybe_pack_cetris(
+                split_data,
+                tokenizer_or_processor,
+                config,
+                num_threads=resolve_map_num_proc(config.num_proc),
             )
+        if rows is None:
+            rows = tokenize(split_data, tokenizer_or_processor, config, split, eos_token_ids=eos_token_ids)
+            if config.pack_sequences:
+                rows = coordinated_pack(
+                    rows,
+                    seq_length=config.max_length,
+                    strategy=config.packing_strategy,
+                    split=split,
+                    num_proc=resolve_map_num_proc(config.num_proc),
+                )
         tokenized[split] = rows
     return tokenized
 
@@ -160,6 +172,42 @@ def _has_pixel_values(tokenized: dict[str, Dataset], config: PreprocessingConfig
     return has_pixels
 
 
+
+def _fast_save_unsharded_dataset_dict(splits: dict[str, Dataset], output_dir: str) -> bool:
+    """Write unsharded DatasetDict directly via Arrow IPC stream (load_from_disk compatible)."""
+    import json
+    import pyarrow as pa
+    try:
+        os.makedirs(output_dir, exist_ok=True)
+        with open(os.path.join(output_dir, "dataset_dict.json"), "w") as f:
+            json.dump({"splits": list(splits.keys())}, f)
+        for split_name, ds in splits.items():
+            split_dir = os.path.join(output_dir, split_name)
+            os.makedirs(split_dir, exist_ok=True)
+            table = ds.data.table if hasattr(ds.data, "table") else ds.data
+            arrow_path = os.path.join(split_dir, "data-00000-of-00001.arrow")
+            with pa.OSFile(arrow_path, "wb") as sink:
+                with pa.ipc.new_stream(sink, table.schema) as writer:
+                    writer.write_table(table)
+            info = ds.info.copy()
+            info.features = ds.features
+            info.dataset_size = os.path.getsize(arrow_path)
+            info.write_to_directory(split_dir)
+            state = {
+                "_data_files": [{"filename": "data-00000-of-00001.arrow"}],
+                "_fingerprint": ds._fingerprint or "cetris_fast",
+                "_format_columns": None,
+                "_format_kwargs": {},
+                "_format_type": None,
+                "_output_all_columns": False,
+                "_split": split_name,
+            }
+            with open(os.path.join(split_dir, "state.json"), "w") as f:
+                json.dump(state, f)
+        return True
+    except Exception:
+        return False
+
 def _write_artifact(
     splits: dict[str, Dataset], metadata: PreprocessedDatasetMetadata, config: PreprocessingConfig, output_dir: str
 ) -> dict[str, ShardIndex] | None:
@@ -176,7 +224,8 @@ def _write_artifact(
         _warn_on_shard_count_ceiling(shard_indices, config.num_shards)
     else:
         # No shard index: every rank loads the whole dataset and its DataLoader splits by DP rank, at any DP size.
-        DatasetDict(splits).save_to_disk(output_dir)
+        if not _fast_save_unsharded_dataset_dict(splits, output_dir):
+            DatasetDict(splits).save_to_disk(output_dir)
 
     write_stamped_sidecar(os.path.join(output_dir, METADATA_FILE), metadata)
     logger.info(f"Saved metadata to {os.path.join(output_dir, METADATA_FILE)}")

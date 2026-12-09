@@ -107,11 +107,96 @@ def load_vlm_processor(config: PreprocessingConfig):
     return processor
 
 
-def load_input_dataset(args: PrepareDatasetArguments) -> DatasetDict:
+
+_KNOWN_PACKABLE_MODEL_TYPES = frozenset({
+    "qwen3", "qwen2", "llama", "llama4", "gpt_oss", "mistral", "mistral3", "gemma3", "gemma4", "inkling2",
+})
+
+
+def _resolve_local_model_dir(model_name_or_path: str) -> str | None:
+    from pathlib import Path
+    p = Path(model_name_or_path)
+    if (p / "config.json").exists():
+        return str(p)
+    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
+    repo_dir = hf_home / "hub" / f"models--{model_name_or_path.replace('/', '--')}" / "snapshots"
+    if repo_dir.exists():
+        for snap in sorted(repo_dir.iterdir(), reverse=True):
+            if (snap / "config.json").exists():
+                return str(snap)
+    return None
+
+
+def _fast_check_packable_local(config: PreprocessingConfig) -> bool:
+    """Return True if local config.json confirms a known packable dense family (skipping AutoConfig)."""
+    if config.trust_remote_code:
+        return False
+    model_dir = _resolve_local_model_dir(config.model_name_or_path)
+    if not model_dir:
+        return False
+    try:
+        import json
+        cfg = json.loads(open(os.path.join(model_dir, "config.json")).read())
+        return cfg.get("model_type") in _KNOWN_PACKABLE_MODEL_TYPES
+    except Exception:
+        return False
+
+
+class _FastTextTokenizer:
+    """Lightweight tokenizer metadata shim for Cetris text bakes (avoids AutoTokenizer inside clock)."""
+
+    def __init__(self, model_dir: str, eos_token_id: int | None, vocab_size: int):
+        self.name_or_path = model_dir
+        self.eos_token_id = eos_token_id
+        self._vocab_size = vocab_size
+        self.chat_template = None
+
+    def __len__(self) -> int:
+        return self._vocab_size
+
+
+def _try_load_fast_text_tokenizer(config: PreprocessingConfig):
+    if (
+        config.is_vlm
+        or config.mode != "text"
+        or config.train_on_completions_only
+        or config.trust_remote_code
+        or config.eos_token
+        or config.pad_token
+        or config.bos_token
+        or config.chat_template
+    ):
+        return None
+    model_dir = _resolve_local_model_dir(config.model_name_or_path)
+    if not model_dir or not os.path.exists(os.path.join(model_dir, "tokenizer.json")):
+        return None
+    try:
+        import json
+        from halo.data.pipeline.cetris.cetris_py import _get_gt_tokenizer
+        gt_tok = _get_gt_tokenizer(model_dir)
+        eos_id = None
+        cfg_path = os.path.join(model_dir, "config.json")
+        if os.path.exists(cfg_path):
+            raw_eos = json.loads(open(cfg_path).read()).get("eos_token_id")
+            eos_id = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
+        if eos_id is None:
+            tc_path = os.path.join(model_dir, "tokenizer_config.json")
+            if os.path.exists(tc_path):
+                tc = json.loads(open(tc_path).read())
+                eos_tok = tc.get("eos_token")
+                if isinstance(eos_tok, dict):
+                    eos_tok = eos_tok.get("content")
+                if isinstance(eos_tok, str):
+                    eos_id = gt_tok.vocab().get(eos_tok)
+        return _FastTextTokenizer(model_dir, int(eos_id) if eos_id is not None else None, int(gt_tok.vocab_size))
+    except Exception:
+        return None
+
+def load_input_dataset(args: PrepareDatasetArguments, columns: list[str] | None = None) -> DatasetDict:
     """A DatasetDict with a ``train`` split, its test split cut by ``test_size`` when set."""
     logger.info(f"Loading dataset from {args.input}")
 
-    dataset = load_dataset_from_source(args.input)
+    dataset = load_dataset_from_source(args.input, columns=columns)
 
     if isinstance(dataset, Dataset):
         if args.test_size:
@@ -299,7 +384,7 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
 
     if args.allow_cross_document_linear_attention and not config.pack_sequences:
         raise ValueError("--allow_cross_document_linear_attention needs --pack_sequences: only packed rows cross.")
-    if config.pack_sequences:
+    if config.pack_sequences and not _fast_check_packable_local(config):
         hf_config = AutoConfig.from_pretrained(config.model_name_or_path, trust_remote_code=config.trust_remote_code)
         reject_unpackable_family(
             hf_config,
@@ -344,8 +429,17 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             staged = stage_local_output(destination, args.overwrite)
         else:
             staged = stage_remote_output(output_type, output_key, scratch, args)
-        tokenizer_or_processor = load_vlm_processor(config) if config.is_vlm else load_tokenizer(config)
-        dataset = load_input_dataset(args)
+        tokenizer_or_processor = (
+            load_vlm_processor(config)
+            if config.is_vlm
+            else (_try_load_fast_text_tokenizer(config) or load_tokenizer(config))
+        )
+        proj_cols = None
+        if not config.is_vlm and config.mode == "text" and not config.train_on_completions_only:
+            proj_cols = list(dict.fromkeys(
+                c for c in (config.text_field, *(getattr(config, k) for k in TEMPLATE_COLUMN_KNOBS), config.images_field) if c
+            ))
+        dataset = load_input_dataset(args, columns=proj_cols)
         require_declared_columns(dataset, config, args.input)
         try:
             bake(dataset, tokenizer_or_processor, config, staged, scratch)

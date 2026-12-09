@@ -939,3 +939,320 @@ void cetris_free_chunks(CetrisByteChunk *chunks, int32_t num_chunks) {
         chunks[c].len = 0;
     }
 }
+
+// ============================================================================
+// 6. Exact Row-Aligned Single-Pass 16-Thread Snappy -> Macro-Batch Sub-Chunks
+//    Splits into num_macro * sub_chunks chunks on exact row boundaries so
+//    every macro-batch is an exact multiple of 1,000 rows (bit-exact BFD).
+// ============================================================================
+typedef struct {
+    const uint8_t   *file_base;
+    const PageDesc  *pages;
+    const int64_t   *page_row_starts;
+    int32_t          num_pages;
+    int64_t          total_rows;
+    int32_t          macro_rows;
+    int32_t          num_macros;
+    int32_t          sub_chunks;
+    int32_t          total_chunks;
+    int32_t          next_chunk;
+    const StrSlice  *dict;
+    int32_t          dict_len;
+    uint8_t          sep;
+    CetrisByteChunk *chunks;
+    int              error;
+} PqMacroPool;
+
+static void *pq_macro_worker(void *arg) {
+    PqMacroPool *pool = (PqMacroPool *)arg;
+    size_t scratch_cap = 2ULL << 20;
+    uint8_t *scratch = (uint8_t *)malloc(scratch_cap);
+    uint32_t *dict_idxs = NULL;
+    int32_t dict_idxs_cap = 0;
+    if (!scratch) {
+        __atomic_store_n(&pool->error, -50, __ATOMIC_RELAXED);
+        return NULL;
+    }
+
+    for (;;) {
+        int32_t cid = __atomic_fetch_add(&pool->next_chunk, 1, __ATOMIC_RELAXED);
+        if (cid >= pool->total_chunks) break;
+
+        int32_t m = cid / pool->sub_chunks;
+        int32_t s = cid % pool->sub_chunks;
+        int64_t m_r0 = (int64_t)m * pool->macro_rows;
+        int64_t m_r1 = m_r0 + pool->macro_rows;
+        if (m_r1 > pool->total_rows) m_r1 = pool->total_rows;
+        int64_t m_len = m_r1 - m_r0;
+
+        int64_t r0 = m_r0 + (m_len * s) / pool->sub_chunks;
+        int64_t r1 = m_r0 + (m_len * (s + 1)) / pool->sub_chunks;
+        if (r0 >= r1) {
+            pool->chunks[cid].ptr = NULL;
+            pool->chunks[cid].len = 0;
+            continue;
+        }
+
+        // Binary search first page where page_row_starts[p + 1] > r0
+        int32_t lo = 0, hi = pool->num_pages - 1;
+        while (lo < hi) {
+            int32_t mid = (lo + hi) >> 1;
+            if (pool->page_row_starts[mid + 1] <= r0) lo = mid + 1;
+            else hi = mid;
+        }
+
+        size_t out_cap = (size_t)((r1 - r0) * 5200);
+        if (out_cap < 4096) out_cap = 4096;
+        uint8_t *out = (uint8_t *)malloc(out_cap);
+        if (!out) { __atomic_store_n(&pool->error, -51, __ATOMIC_RELAXED); break; }
+        size_t out_len = 0;
+        int64_t rows_written = 0;
+
+        for (int32_t p = lo; p < pool->num_pages; p++) {
+            int64_t pr0 = pool->page_row_starts[p];
+            int64_t pr1 = pool->page_row_starts[p + 1];
+            if (pr0 >= r1) break;
+
+            int32_t skip = (int32_t)(r0 > pr0 ? (r0 - pr0) : 0);
+            int32_t take_end = (int32_t)(r1 < pr1 ? (r1 - pr0) : (pr1 - pr0));
+
+            const PageDesc *pd = &pool->pages[p];
+            if ((size_t)pd->uncomp_size > scratch_cap) {
+                scratch_cap = (size_t)pd->uncomp_size;
+                uint8_t *ns = (uint8_t *)realloc(scratch, scratch_cap);
+                if (!ns) { __atomic_store_n(&pool->error, -52, __ATOMIC_RELAXED); break; }
+                scratch = ns;
+            }
+
+            size_t ulen = 0;
+            const uint8_t *src = pool->file_base + pd->data_offset;
+            const uint8_t *payload = NULL;
+            size_t plen = 0;
+
+            if (pd->page_type == 0) {
+                if (snappy_decompress(src, (size_t)pd->comp_size, scratch, (size_t)pd->uncomp_size, &ulen) != 0 || ulen < 4) {
+                    __atomic_store_n(&pool->error, -53, __ATOMIC_RELAXED);
+                    break;
+                }
+                uint32_t dlen;
+                memcpy(&dlen, scratch, 4);
+                if (4 + (size_t)dlen > ulen) { __atomic_store_n(&pool->error, -54, __ATOMIC_RELAXED); break; }
+                payload = scratch + 4 + dlen;
+                plen = ulen - 4 - dlen;
+            } else if (pd->page_type == 3) {
+                size_t lvl_bytes = (size_t)pd->def_len_v2 + (size_t)pd->rep_len_v2;
+                size_t comp_val_len = (size_t)pd->comp_size - lvl_bytes;
+                size_t uncomp_val_len = (size_t)pd->uncomp_size - lvl_bytes;
+                if (pd->is_comp_v2) {
+                    if (snappy_decompress(src + lvl_bytes, comp_val_len, scratch, uncomp_val_len, &ulen) != 0) {
+                        __atomic_store_n(&pool->error, -55, __ATOMIC_RELAXED);
+                        break;
+                    }
+                } else {
+                    memcpy(scratch, src + lvl_bytes, uncomp_val_len);
+                    ulen = uncomp_val_len;
+                }
+                payload = scratch;
+                plen = ulen;
+            } else {
+                __atomic_store_n(&pool->error, -56, __ATOMIC_RELAXED);
+                break;
+            }
+
+            if (pd->encoding == 0) {
+                size_t cur = 0;
+                for (int32_t i = 0; i < take_end; i++) {
+                    if (cur + 4 > plen) { __atomic_store_n(&pool->error, -57, __ATOMIC_RELAXED); break; }
+                    uint32_t slen;
+                    memcpy(&slen, payload + cur, 4);
+                    cur += 4;
+                    if (slen == 0 || cur + slen > plen) { __atomic_store_n(&pool->error, -58, __ATOMIC_RELAXED); break; }
+                    if (i >= skip) {
+                        if (out_len + slen + 2 > out_cap) {
+                            out_cap = (out_len + slen + 2) * 2;
+                            uint8_t *no = (uint8_t *)realloc(out, out_cap);
+                            if (!no) { __atomic_store_n(&pool->error, -59, __ATOMIC_RELAXED); break; }
+                            out = no;
+                        }
+                        if (rows_written > 0) out[out_len++] = pool->sep;
+                        memcpy(out + out_len, payload + cur, slen);
+                        out_len += slen;
+                        rows_written++;
+                    }
+                    cur += slen;
+                }
+            } else if (pd->encoding == 2 || pd->encoding == 8) {
+                if (pd->num_values > dict_idxs_cap) {
+                    dict_idxs_cap = pd->num_values;
+                    uint32_t *ni = (uint32_t *)realloc(dict_idxs, (size_t)dict_idxs_cap * sizeof(uint32_t));
+                    if (!ni) { __atomic_store_n(&pool->error, -60, __ATOMIC_RELAXED); break; }
+                    dict_idxs = ni;
+                }
+                if (decode_rle_dict_indices(payload, plen, pd->num_values, dict_idxs) != 0) {
+                    __atomic_store_n(&pool->error, -61, __ATOMIC_RELAXED);
+                    break;
+                }
+                for (int32_t i = skip; i < take_end; i++) {
+                    uint32_t di = dict_idxs[i];
+                    if ((int32_t)di >= pool->dict_len || pool->dict[di].len == 0) {
+                        __atomic_store_n(&pool->error, -62, __ATOMIC_RELAXED);
+                        break;
+                    }
+                    StrSlice sl = pool->dict[di];
+                    if (out_len + sl.len + 2 > out_cap) {
+                        out_cap = (out_len + sl.len + 2) * 2;
+                        uint8_t *no = (uint8_t *)realloc(out, out_cap);
+                        if (!no) { __atomic_store_n(&pool->error, -63, __ATOMIC_RELAXED); break; }
+                        out = no;
+                    }
+                    if (rows_written > 0) out[out_len++] = pool->sep;
+                    memcpy(out + out_len, sl.ptr, sl.len);
+                    out_len += sl.len;
+                    rows_written++;
+                }
+            } else {
+                __atomic_store_n(&pool->error, -64, __ATOMIC_RELAXED);
+                break;
+            }
+            if (__atomic_load_n(&pool->error, __ATOMIC_RELAXED) != 0) break;
+        }
+
+        if (__atomic_load_n(&pool->error, __ATOMIC_RELAXED) != 0) {
+            free(out);
+            break;
+        }
+        pool->chunks[cid].ptr = out;
+        pool->chunks[cid].len = (int64_t)out_len;
+    }
+
+    free(dict_idxs);
+    free(scratch);
+    return NULL;
+}
+
+int cetris_decode_parquet_snappy_macro_batches(
+    const char      *parquet_path,
+    int64_t          col_start_offset,
+    int64_t          col_total_compressed,
+    int64_t          expected_rows,
+    uint8_t          sep,
+    int32_t          macro_rows,
+    int32_t          sub_chunks,
+    int32_t          num_threads,
+    CetrisByteChunk *out_chunks
+) {
+    if (!parquet_path || !out_chunks || macro_rows <= 0 || sub_chunks <= 0) return -1;
+    int32_t num_macros = (int32_t)((expected_rows + macro_rows - 1) / macro_rows);
+    int32_t total_chunks = num_macros * sub_chunks;
+    memset(out_chunks, 0, (size_t)total_chunks * sizeof(CetrisByteChunk));
+
+    int fd = open(parquet_path, O_RDONLY);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0) { close(fd); return -2; }
+    size_t file_size = (size_t)st.st_size;
+    const uint8_t *file_base = (const uint8_t *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (file_base == MAP_FAILED) return -3;
+
+    size_t cur = (size_t)col_start_offset;
+    size_t col_end = (size_t)(col_start_offset + col_total_compressed);
+    if (col_end > file_size) { munmap((void *)file_base, file_size); return -4; }
+
+    int32_t cap_pages = 1024;
+    PageDesc *pages = (PageDesc *)malloc((size_t)cap_pages * sizeof(PageDesc));
+    int64_t *page_row_starts = (int64_t *)malloc((size_t)(cap_pages + 1) * sizeof(int64_t));
+    int32_t num_pages = 0;
+    PageDesc dict_desc;
+    int has_dict = 0;
+    int64_t total_rows = 0;
+
+    while (cur < col_end && total_rows < expected_rows) {
+        PageDesc pd;
+        if (parse_page_header(file_base, file_size, cur, &pd) != 0) {
+            free(page_row_starts); free(pages); munmap((void *)file_base, file_size); return -5;
+        }
+        cur = pd.data_offset + (size_t)pd.comp_size;
+        if (pd.page_type == 2) {
+            dict_desc = pd;
+            has_dict = 1;
+        } else if (pd.page_type == 0 || pd.page_type == 3) {
+            if (num_pages == cap_pages) {
+                cap_pages *= 2;
+                pages = (PageDesc *)realloc(pages, (size_t)cap_pages * sizeof(PageDesc));
+                page_row_starts = (int64_t *)realloc(page_row_starts, (size_t)(cap_pages + 1) * sizeof(int64_t));
+            }
+            page_row_starts[num_pages] = total_rows;
+            pages[num_pages++] = pd;
+            total_rows += pd.num_values;
+        } else {
+            break;
+        }
+    }
+    page_row_starts[num_pages] = total_rows;
+
+    if (total_rows != expected_rows || num_pages == 0) {
+        free(page_row_starts); free(pages); munmap((void *)file_base, file_size); return -6;
+    }
+
+    uint8_t *dict_buf = NULL;
+    StrSlice *dict_slices = NULL;
+    int32_t dict_len = 0;
+    if (has_dict) {
+        dict_buf = (uint8_t *)malloc((size_t)dict_desc.uncomp_size);
+        size_t d_ulen = 0;
+        if (!dict_buf || snappy_decompress(file_base + dict_desc.data_offset, (size_t)dict_desc.comp_size,
+                                           dict_buf, (size_t)dict_desc.uncomp_size, &d_ulen) != 0) {
+            free(dict_buf); free(page_row_starts); free(pages); munmap((void *)file_base, file_size); return -7;
+        }
+        dict_len = dict_desc.num_values;
+        dict_slices = (StrSlice *)malloc((size_t)dict_len * sizeof(StrSlice));
+        size_t dpos = 0;
+        for (int32_t i = 0; i < dict_len; i++) {
+            uint32_t slen;
+            memcpy(&slen, dict_buf + dpos, 4);
+            dpos += 4;
+            dict_slices[i].ptr = dict_buf + dpos;
+            dict_slices[i].len = slen;
+            dpos += slen;
+        }
+    }
+
+    if (num_threads < 1) num_threads = 1;
+    if (num_threads > 64) num_threads = 64;
+    if (total_chunks < num_threads) num_threads = total_chunks;
+
+    PqMacroPool pool = {
+        .file_base = file_base,
+        .pages = pages,
+        .page_row_starts = page_row_starts,
+        .num_pages = num_pages,
+        .total_rows = total_rows,
+        .macro_rows = macro_rows,
+        .num_macros = num_macros,
+        .sub_chunks = sub_chunks,
+        .total_chunks = total_chunks,
+        .next_chunk = 0,
+        .dict = dict_slices,
+        .dict_len = dict_len,
+        .sep = sep,
+        .chunks = out_chunks,
+        .error = 0,
+    };
+
+    pthread_t threads[64];
+    for (int t = 0; t < num_threads; t++) pthread_create(&threads[t], NULL, pq_macro_worker, &pool);
+    for (int t = 0; t < num_threads; t++) pthread_join(threads[t], NULL);
+
+    free(dict_slices);
+    free(dict_buf);
+    free(page_row_starts);
+    free(pages);
+    munmap((void *)file_base, file_size);
+
+    if (pool.error != 0) {
+        cetris_free_chunks(out_chunks, total_chunks);
+        return pool.error;
+    }
+    return 0;
+}

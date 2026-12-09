@@ -249,6 +249,12 @@ def _load_pq_lib() -> ctypes.CDLL:
         ctypes.c_uint8, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(_CetrisByteChunk),
     ]
     lib.cetris_decode_parquet_snappy_chunks.restype = ctypes.c_int
+    lib.cetris_decode_parquet_snappy_macro_batches.argtypes = [
+        ctypes.c_char_p, ctypes.c_int64, ctypes.c_int64, ctypes.c_int64,
+        ctypes.c_uint8, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.POINTER(_CetrisByteChunk),
+    ]
+    lib.cetris_decode_parquet_snappy_macro_batches.restype = ctypes.c_int
     lib.cetris_free_chunks.argtypes = [ctypes.POINTER(_CetrisByteChunk), ctypes.c_int32]
     lib.cetris_free_chunks.restype = None
     _PQ_LIB = lib
@@ -277,21 +283,61 @@ def _split_delimited_mmap(mm, total_size: int, n_chunks: int = 32, sep: bytes = 
     return chunks
 
 
-class PreDecodedParquetDataset:
-    """Lightweight Dataset stand-in carrying 32 pre-decoded UTF-8 byte chunks from cetris_parquet.c."""
+_GT_SUPPORTS_MEMVIEW: bool | None = None
 
-    def __init__(self, chunks: list[bytes], num_rows: int, column_names: list[str], text_field: str):
-        self._cetris_chunks = chunks
+
+def _gt_accepts_memoryview(gt_mod) -> bool:
+    global _GT_SUPPORTS_MEMVIEW
+    if _GT_SUPPORTS_MEMVIEW is None:
+        try:
+            gt_mod.BytesSource([memoryview(b"hi")], separator=b"\xff")
+            _GT_SUPPORTS_MEMVIEW = True
+        except Exception:
+            _GT_SUPPORTS_MEMVIEW = False
+    return _GT_SUPPORTS_MEMVIEW
+
+
+class PreDecodedParquetDataset:
+    """Zero-copy C chunk holder organized into 10,000-row macro-batches for pipelined gigatoken -> BFD."""
+
+    def __init__(self, c_chunks, total_chunks: int, num_macros: int, sub_chunks: int, num_rows: int, column_names: list[str], text_field: str, pq_lib):
+        self._c_chunks = c_chunks
+        self._total_chunks = total_chunks
+        self._num_macros = num_macros
+        self._sub_chunks = sub_chunks
         self._num_rows = num_rows
         self.column_names = column_names
         self._text_field = text_field
+        self._pq_lib = pq_lib
+        self._freed = False
 
     def __len__(self) -> int:
         return self._num_rows
 
+    def get_macro_batch(self, m: int, use_memview: bool) -> list:
+        base = m * self._sub_chunks
+        out = []
+        for s in range(self._sub_chunks):
+            ch = self._c_chunks[base + s]
+            if ch.len <= 0:
+                continue
+            if use_memview:
+                out.append(memoryview((ctypes.c_char * ch.len).from_address(ch.ptr)).cast("B"))
+            else:
+                out.append(ctypes.string_at(ch.ptr, ch.len))
+        return out
+
+    def release(self) -> None:
+        if not self._freed and self._c_chunks is not None:
+            self._pq_lib.cetris_free_chunks(self._c_chunks, self._total_chunks)
+            self._freed = True
+
+    def __del__(self):
+        self.release()
+
 
 def try_decode_parquet_cetris(parquet_path: str, text_field: str = "text", num_threads: int = 16) -> PreDecodedParquetDataset | None:
-    """Single-pass 16-thread C Snappy Parquet decode -> 32 BytesSource chunks (zero arena/memfd)."""
+    """Single-pass 16-thread C Snappy Parquet decode -> 10k-row macro-batches (zero Python copy)."""
     import pyarrow.parquet as pq
     try:
         pf = pq.ParquetFile(parquet_path)
@@ -307,25 +353,26 @@ def try_decode_parquet_cetris(parquet_path: str, text_field: str = "text", num_t
             return None
         start_off = col.dictionary_page_offset if col.has_dictionary_page else col.data_page_offset
         lib = _load_pq_lib()
-        n_chunks = max(16, num_threads * 2)
-        c_chunks = (_CetrisByteChunk * n_chunks)()
-        rc = lib.cetris_decode_parquet_snappy_chunks(
+        num_rows = int(rg.num_rows)
+        macro_rows = 10000
+        sub_chunks = max(16, num_threads)
+        num_macros = (num_rows + macro_rows - 1) // macro_rows
+        total_chunks = num_macros * sub_chunks
+        c_chunks = (_CetrisByteChunk * total_chunks)()
+        rc = lib.cetris_decode_parquet_snappy_macro_batches(
             parquet_path.encode("utf-8"),
             int(start_off),
             int(col.total_compressed_size),
-            int(rg.num_rows),
+            num_rows,
             0xFF,
-            n_chunks,
+            macro_rows,
+            sub_chunks,
             num_threads,
             c_chunks,
         )
         if rc != 0:
             return None
-        try:
-            chunks = [ctypes.string_at(c_chunks[i].ptr, c_chunks[i].len) for i in range(n_chunks) if c_chunks[i].len > 0]
-        finally:
-            lib.cetris_free_chunks(c_chunks, n_chunks)
-        return PreDecodedParquetDataset(chunks, int(rg.num_rows), col_names, text_field)
+        return PreDecodedParquetDataset(c_chunks, total_chunks, num_macros, sub_chunks, num_rows, col_names, text_field, lib)
     except Exception:
         return None
 
@@ -363,15 +410,34 @@ def tokenize_and_maybe_pack_cetris(
     gt_tok = _get_gt_tokenizer(model_dir)
 
     if isinstance(dataset, PreDecodedParquetDataset) and dataset._text_field == text_field:
-        ak_out = gt_tok.encode_batch(gt.BytesSource(dataset._cetris_chunks, separator=b"\xff"))
-        pa_arr = ak.to_arrow(ak_out, extensionarray=False)
+        from concurrent.futures import ThreadPoolExecutor
         eos_id = getattr(tokenizer, "eos_token_id", None) if getattr(config, "add_eos_token", True) else None
-        if pack:
-            table = pack_bfd_arrow_u32_to_i32(
-                pa_arr, seq_length=int(config.max_length), eos_id=eos_id, batch_rows=1000, num_threads=num_threads
-            )
-        else:
-            table = append_eos_arrow_u32_to_i32(pa_arr, eos_id=eos_id, num_threads=num_threads)
+        use_mv = _gt_accepts_memoryview(gt)
+        seq_len = int(config.max_length)
+        pack_threads = max(4, num_threads // 2)
+        tables: list[pa.Table] = []
+        try:
+            with ThreadPoolExecutor(max_workers=1) as _ex:
+                pending_fut = None
+                for m in range(dataset._num_macros):
+                    mb_chunks = dataset.get_macro_batch(m, use_mv)
+                    ak_out = gt_tok.encode_batch(gt.BytesSource(mb_chunks, separator=b"\xff"))
+                    pa_arr = ak.to_arrow(ak_out, extensionarray=False)
+                    if pending_fut is not None:
+                        tables.append(pending_fut.result())
+                    if pack:
+                        pending_fut = _ex.submit(
+                            pack_bfd_arrow_u32_to_i32, pa_arr, seq_len, eos_id, 1000, pack_threads
+                        )
+                    else:
+                        pending_fut = _ex.submit(
+                            append_eos_arrow_u32_to_i32, pa_arr, eos_id, pack_threads
+                        )
+                if pending_fut is not None:
+                    tables.append(pending_fut.result())
+        finally:
+            dataset.release()
+        table = pa.concat_tables(tables) if len(tables) > 1 else tables[0]
         return Dataset(table)
 
     col = dataset.data.column(text_field)

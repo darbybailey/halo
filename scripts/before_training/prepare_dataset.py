@@ -3,8 +3,26 @@
 at startup. The flags are :class:`PreprocessingConfig`'s plus :class:`PrepareDatasetArguments`'s; a YAML file of them
 works as first argument."""
 
+import os
 import signal
 import sys
+
+# Zero-import fast path for local --mode text Parquet bakes (skips torch/transformers/datasets/fla).
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+    _cetris_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "halo", "data", "pipeline", "cetris")
+    if os.path.isdir(_cetris_dir):
+        sys.path.insert(0, _cetris_dir)
+        try:
+            from cetris_fast_cli import try_run_fast_cli
+            if try_run_fast_cli(sys.argv[1:]):
+                sys.exit(0)
+        except Exception:
+            pass
+        finally:
+            if _cetris_dir in sys.path:
+                sys.path.remove(_cetris_dir)
+
 
 from halo.configs.parser import HaloArgumentParser
 from halo.data.preprocessed.metadata import PreprocessingConfig

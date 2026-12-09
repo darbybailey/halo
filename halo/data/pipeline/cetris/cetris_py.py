@@ -587,15 +587,7 @@ def run_cetris_direct_text_bake(
             c_chunks,
         )
 
-    # Overlapped startup: 16-thread page-aligned Snappy Parquet decode || gt.Tokenizer init
-    with ThreadPoolExecutor(max_workers=1) as ex:
-        pq_fut = ex.submit(_decode_pq)
-        gt_tok = _get_gt_tokenizer(model_dir)
-        rc = pq_fut.result()
-
-    if rc != 0:
-        return False
-
+    # Overlapped startup: (16T C Parquet decode + 16T PyBytes copy) || gt.Tokenizer init
     _pybytes_alloc = ctypes.pythonapi.PyBytes_FromStringAndSize
     _pybytes_alloc.argtypes = [ctypes.c_void_p, ctypes.c_ssize_t]
     _pybytes_alloc.restype = ctypes.py_object
@@ -603,20 +595,30 @@ def run_cetris_direct_text_bake(
     _pybytes_ptr.argtypes = [ctypes.py_object]
     _pybytes_ptr.restype = ctypes.c_void_p
 
-    chunks = []
-    dst_ptrs = (ctypes.c_void_p * n_chunks)()
-    for i in range(n_chunks):
-        ln = int(c_chunks[i].len)
-        if ln > 0:
-            buf = _pybytes_alloc(None, ln)
-            chunks.append(buf)
-            dst_ptrs[i] = _pybytes_ptr(buf)
-        else:
-            dst_ptrs[i] = 0
-    pq_lib.cetris_copy_and_free_chunks_mt(c_chunks, dst_ptrs, n_chunks, num_proc)
-    ak_out = gt_tok.encode_batch(gt.BytesSource(chunks, separator=b"\xff"))
+    def _decode_and_copy():
+        rc = _decode_pq()
+        if rc != 0:
+            return None
+        ch = []
+        dst_ptrs = (ctypes.c_void_p * n_chunks)()
+        for i in range(n_chunks):
+            ln = int(c_chunks[i].len)
+            if ln > 0:
+                buf = _pybytes_alloc(None, ln)
+                ch.append(buf)
+                dst_ptrs[i] = _pybytes_ptr(buf)
+            else:
+                dst_ptrs[i] = 0
+        pq_lib.cetris_copy_and_free_chunks_mt(c_chunks, dst_ptrs, n_chunks, num_proc)
+        return ch
 
-    pa_arr = ak.to_arrow(ak_out, extensionarray=False)
+    with ThreadPoolExecutor(max_workers=1) as ex:
+        pq_fut = ex.submit(_decode_and_copy)
+        gt_tok = _get_gt_tokenizer(model_dir)
+        chunks = pq_fut.result()
+
+    if chunks is None:
+        return False
 
     eos_id = None
     if append_eos:
@@ -636,12 +638,6 @@ def run_cetris_direct_text_bake(
         if eos_id is not None:
             eos_id = int(eos_id)
 
-    if pack_sequences:
-        table = pack_bfd_arrow_u32_to_i32(pa_arr, seq_length=max_length, eos_id=eos_id, batch_rows=1000, num_threads=num_proc)
-    else:
-        table = append_eos_arrow_u32_to_i32(pa_arr, eos_id=eos_id, num_threads=num_proc)
-
-    num_out_rows = table.num_rows
     parent = os.path.dirname(dest) or "."
     os.makedirs(parent, exist_ok=True)
     staged = f"{dest}.cetris_staging_{os.getpid()}"
@@ -651,9 +647,80 @@ def run_cetris_direct_text_bake(
         train_dir = os.path.join(staged, "train")
         os.makedirs(train_dir, exist_ok=True)
         arrow_path = os.path.join(train_dir, "data-00000-of-00001.arrow")
+
+        if pack_sequences:
+            schema = pa.schema([
+                pa.field("input_ids", pa.large_list(pa.int32())),
+                pa.field("seq_lengths", pa.list_(pa.int32())),
+            ])
+        else:
+            schema = pa.schema([pa.field("input_ids", pa.large_list(pa.int32()))])
+
+        num_out_rows = 0
+        batch_rows = 1000
+        # 4 macro-batches: overlap pack_bfd + IPC write behind gigatoken encode
+        n_groups = 4 if len(chunks) >= 8 else 1
+        step = max(1, (len(chunks) + n_groups - 1) // n_groups)
+        groups = [chunks[i : i + step] for i in range(0, len(chunks), step)]
+
         with pa.OSFile(arrow_path, "wb") as sink:
-            with pa.ipc.new_stream(sink, table.schema) as writer:
-                writer.write_table(table)
+            with pa.ipc.new_stream(sink, schema) as writer:
+                def _pack_and_write(arr_list: list[pa.LargeListArray]) -> int:
+                    written = 0
+                    for arr in arr_list:
+                        if len(arr) == 0:
+                            continue
+                        if pack_sequences:
+                            tbl = pack_bfd_arrow_u32_to_i32(
+                                arr, seq_length=max_length, eos_id=eos_id,
+                                batch_rows=batch_rows, num_threads=num_proc,
+                            )
+                        else:
+                            tbl = append_eos_arrow_u32_to_i32(arr, eos_id=eos_id, num_threads=num_proc)
+                        writer.write_table(tbl)
+                        written += tbl.num_rows
+                    return written
+
+                carry: pa.LargeListArray | None = None
+                pending_fut = None
+                with ThreadPoolExecutor(max_workers=1) as w_ex:
+                    for gi, grp in enumerate(groups):
+                        ak_out = gt_tok.encode_batch(gt.BytesSource(grp, separator=b"\xff"))
+                        pa_arr = ak.to_arrow(ak_out, extensionarray=False)
+                        to_write: list[pa.LargeListArray] = []
+
+                        if pack_sequences:
+                            if carry is not None and len(carry) > 0:
+                                need = batch_rows - len(carry)
+                                if len(pa_arr) >= need:
+                                    to_write.append(pa.concat_arrays([carry, pa_arr.slice(0, need)]))
+                                    pa_arr = pa_arr.slice(need)
+                                    carry = None
+                                else:
+                                    carry = pa.concat_arrays([carry, pa_arr])
+                                    pa_arr = pa_arr.slice(0, 0)
+                            if gi < len(groups) - 1:
+                                full = (len(pa_arr) // batch_rows) * batch_rows
+                                if full > 0:
+                                    to_write.append(pa_arr.slice(0, full))
+                                rem = len(pa_arr) - full
+                                if rem > 0:
+                                    carry = pa_arr.slice(full)
+                            else:
+                                if carry is not None and len(carry) > 0:
+                                    to_write.append(carry)
+                                    carry = None
+                                if len(pa_arr) > 0:
+                                    to_write.append(pa_arr)
+                        else:
+                            to_write.append(pa_arr)
+
+                        if pending_fut is not None:
+                            num_out_rows += pending_fut.result()
+                        pending_fut = w_ex.submit(_pack_and_write, to_write)
+
+                    if pending_fut is not None:
+                        num_out_rows += pending_fut.result()
 
         with open(os.path.join(staged, "dataset_dict.json"), "w") as f:
             json.dump({"splits": ["train"]}, f)

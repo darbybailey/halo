@@ -222,6 +222,112 @@ def pack_bfd_arrow_u32_to_i32(
     return pa.Table.from_arrays([ids_arr, sl_arr], names=["input_ids", "seq_lengths"])
 
 
+
+_PQ_LIB: ctypes.CDLL | None = None
+
+
+def _load_pq_lib() -> ctypes.CDLL:
+    global _PQ_LIB
+    if _PQ_LIB is not None:
+        return _PQ_LIB
+    src = Path(__file__).with_name("cetris_parquet.c")
+    so_path = Path(tempfile.gettempdir()) / f"libcetris_pq_{os.getuid()}.so"
+    if not so_path.exists() or so_path.stat().st_mtime < src.stat().st_mtime:
+        tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
+        subprocess.run(
+            ["gcc", "-O2", "-pthread", "-shared", "-fPIC", str(src), "-o", str(tmp_so)],
+            check=True,
+        )
+        os.replace(tmp_so, so_path)
+    lib = ctypes.CDLL(str(so_path))
+    lib.cetris_decode_parquet_snappy_to_fd.argtypes = [
+        ctypes.c_char_p, ctypes.c_int64, ctypes.c_int64, ctypes.c_int64,
+        ctypes.c_int, ctypes.c_uint8, ctypes.c_int32, ctypes.POINTER(ctypes.c_int64),
+    ]
+    lib.cetris_decode_parquet_snappy_to_fd.restype = ctypes.c_int
+    _PQ_LIB = lib
+    return lib
+
+
+def _split_delimited_mmap(mm, total_size: int, n_chunks: int = 32, sep: bytes = b"\xff") -> list[bytes]:
+    if total_size == 0:
+        return []
+    if n_chunks <= 1 or total_size < 1_048_576:
+        return [bytes(mm[:total_size])]
+    chunks: list[bytes] = []
+    pos = 0
+    step = total_size // n_chunks
+    for i in range(1, n_chunks):
+        target = i * step
+        if target <= pos:
+            continue
+        sep_pos = mm.find(sep, target)
+        if sep_pos == -1 or sep_pos >= total_size:
+            break
+        chunks.append(bytes(mm[pos:sep_pos]))
+        pos = sep_pos + 1
+    if pos < total_size:
+        chunks.append(bytes(mm[pos:total_size]))
+    return chunks
+
+
+class PreDecodedParquetDataset:
+    """Lightweight Dataset stand-in carrying 32 pre-decoded UTF-8 byte chunks from cetris_parquet.c."""
+
+    def __init__(self, chunks: list[bytes], num_rows: int, column_names: list[str], text_field: str):
+        self._cetris_chunks = chunks
+        self._num_rows = num_rows
+        self.column_names = column_names
+        self._text_field = text_field
+
+    def __len__(self) -> int:
+        return self._num_rows
+
+
+def try_decode_parquet_cetris(parquet_path: str, text_field: str = "text", num_threads: int = 16) -> PreDecodedParquetDataset | None:
+    """16-thread C Snappy Parquet decode -> 32 BytesSource chunks."""
+    import mmap
+    import pyarrow.parquet as pq
+    try:
+        pf = pq.ParquetFile(parquet_path)
+        md = pf.metadata
+        if md.num_row_groups != 1:
+            return None
+        col_names = pf.schema_arrow.names
+        if text_field not in col_names:
+            return None
+        rg = md.row_group(0)
+        col = next((rg.column(i) for i in range(rg.num_columns) if rg.column(i).path_in_schema == text_field), None)
+        if col is None or col.compression != "SNAPPY":
+            return None
+        start_off = col.dictionary_page_offset if col.has_dictionary_page else col.data_page_offset
+        lib = _load_pq_lib()
+        fd = os.memfd_create("cetris_pq", os.MFD_CLOEXEC)
+        mm = None
+        try:
+            out_sz = ctypes.c_int64(0)
+            rc = lib.cetris_decode_parquet_snappy_to_fd(
+                parquet_path.encode("utf-8"),
+                int(start_off),
+                int(col.total_compressed_size),
+                int(rg.num_rows),
+                fd,
+                0xFF,
+                num_threads,
+                ctypes.byref(out_sz),
+            )
+            if rc != 0 or out_sz.value <= 0:
+                return None
+            mm = mmap.mmap(fd, out_sz.value, mmap.MAP_SHARED, mmap.PROT_READ)
+            chunks = _split_delimited_mmap(mm, out_sz.value, n_chunks=max(16, num_threads * 2))
+            return PreDecodedParquetDataset(chunks, int(rg.num_rows), col_names, text_field)
+        finally:
+            if mm is not None:
+                mm.close()
+            os.close(fd)
+    except Exception:
+        return None
+
 def tokenize_and_maybe_pack_cetris(
     dataset: Any,
     tokenizer: Any,
@@ -251,6 +357,21 @@ def tokenize_and_maybe_pack_cetris(
     text_field = getattr(config, "text_field", "text")
     if text_field not in dataset.column_names:
         return None
+
+    os.environ.setdefault("RAYON_NUM_THREADS", str(num_threads))
+    gt_tok = _get_gt_tokenizer(model_dir)
+
+    if isinstance(dataset, PreDecodedParquetDataset) and dataset._text_field == text_field:
+        ak_out = gt_tok.encode_batch(gt.BytesSource(dataset._cetris_chunks, separator=b"\xff"))
+        pa_arr = ak.to_arrow(ak_out, extensionarray=False)
+        eos_id = getattr(tokenizer, "eos_token_id", None) if getattr(config, "add_eos_token", True) else None
+        if pack:
+            table = pack_bfd_arrow_u32_to_i32(
+                pa_arr, seq_length=int(config.max_length), eos_id=eos_id, batch_rows=1000, num_threads=num_threads
+            )
+        else:
+            table = append_eos_arrow_u32_to_i32(pa_arr, eos_id=eos_id, num_threads=num_threads)
+        return Dataset(table)
 
     col = dataset.data.column(text_field)
     chunks_py = col.chunks if isinstance(col, pa.ChunkedArray) else [col]
@@ -297,7 +418,8 @@ def tokenize_and_maybe_pack_cetris(
             )
             if rc != 0:
                 return None
-        ak_out = gt_tok.encode_files(gt.TextFileSource([f"/proc/self/fd/{fd}"], separator=b"\xff"))
+        chunks = _split_delimited_mmap(mm, out_size, n_chunks=max(16, num_threads * 2)) if mm is not None else []
+        ak_out = gt_tok.encode_batch(gt.BytesSource(chunks, separator=b"\xff"))
     finally:
         if mm is not None:
             mm.close()

@@ -1,0 +1,642 @@
+// cetris_parquet.c
+// 16-thread C99 Snappy Parquet decoder for a single non-null UTF-8 string column
+// (supports DATA_PAGE v1/v2, DICTIONARY_PAGE, PLAIN and RLE_DICTIONARY/PLAIN_DICTIONARY).
+// Outputs a single 0xFF-delimited buffer ready for gigatoken.
+// Compile: gcc -O2 -pthread -shared -fPIC cetris_parquet.c -o libcetris_pq.so
+
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <pthread.h>
+
+static inline void hint_hp(void *ptr, size_t len) {
+#ifdef MADV_HUGEPAGE
+    if (len >= (2ULL << 20)) {
+        uintptr_t s = ((uintptr_t)ptr + 4095ULL) & ~4095ULL;
+        uintptr_t e = ((uintptr_t)ptr + len) & ~4095ULL;
+        if (e > s) madvise((void *)s, (size_t)(e - s), MADV_HUGEPAGE);
+    }
+#else
+    (void)ptr; (void)len;
+#endif
+}
+
+// ============================================================================
+// 1. Snappy block decompressor
+// ============================================================================
+static int snappy_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_cap, size_t *out_len) {
+    size_t pos = 0;
+    uint32_t ulen = 0;
+    int shift = 0;
+    while (pos < src_len && shift < 35) {
+        uint8_t b = src[pos++];
+        ulen |= (uint32_t)(b & 0x7f) << shift;
+        if (!(b & 0x80)) break;
+        shift += 7;
+    }
+    if (ulen > dst_cap) return -1;
+
+    size_t op = 0;
+    while (pos < src_len) {
+        uint8_t tag = src[pos++];
+        uint8_t type = tag & 0x03;
+        if (type == 0) {
+            size_t len = (size_t)(tag >> 2) + 1;
+            if (len > 60) {
+                size_t extra = len - 60;
+                if (pos + extra > src_len) return -2;
+                len = 0;
+                for (size_t i = 0; i < extra; i++) len |= (size_t)src[pos++] << (8 * i);
+                len += 1;
+            }
+            if (pos + len > src_len || op + len > ulen) return -3;
+            memcpy(dst + op, src + pos, len);
+            pos += len;
+            op += len;
+        } else {
+            size_t len = 0, off = 0;
+            if (type == 1) {
+                if (pos >= src_len) return -4;
+                len = ((size_t)(tag >> 2) & 0x07) + 4;
+                off = ((size_t)(tag & 0xe0) << 3) | (size_t)src[pos++];
+            } else if (type == 2) {
+                if (pos + 2 > src_len) return -5;
+                len = (size_t)(tag >> 2) + 1;
+                off = (size_t)src[pos] | ((size_t)src[pos + 1] << 8);
+                pos += 2;
+            } else {
+                if (pos + 4 > src_len) return -6;
+                len = (size_t)(tag >> 2) + 1;
+                off = (size_t)src[pos] | ((size_t)src[pos + 1] << 8) |
+                      ((size_t)src[pos + 2] << 16) | ((size_t)src[pos + 3] << 24);
+                pos += 4;
+            }
+            if (off == 0 || off > op || op + len > ulen) return -7;
+            uint8_t *d = dst + op;
+            const uint8_t *s = d - off;
+            if (off >= len) {
+                memcpy(d, s, len);
+            } else {
+                for (size_t i = 0; i < len; i++) d[i] = s[i];
+            }
+            op += len;
+        }
+    }
+    if (op != ulen) return -8;
+    *out_len = op;
+    return 0;
+}
+
+// ============================================================================
+// 2. Minimal Thrift Compact Protocol PageHeader parser
+// ============================================================================
+typedef struct {
+    const uint8_t *p;
+    const uint8_t *end;
+} Reader;
+
+static inline uint64_t read_varint(Reader *r) {
+    uint64_t res = 0;
+    int shift = 0;
+    while (r->p < r->end && shift < 64) {
+        uint8_t b = *r->p++;
+        res |= (uint64_t)(b & 0x7f) << shift;
+        if (!(b & 0x80)) break;
+        shift += 7;
+    }
+    return res;
+}
+
+static inline int32_t read_zigzag32(Reader *r) {
+    uint32_t u = (uint32_t)read_varint(r);
+    return (int32_t)((u >> 1) ^ -(int32_t)(u & 1));
+}
+
+static int skip_thrift_value(Reader *r, int ttype);
+
+static int skip_thrift_struct(Reader *r) {
+    int16_t fid = 0;
+    while (r->p < r->end) {
+        uint8_t b = *r->p++;
+        if (b == 0) return 0;
+        int ttype = b & 0x0f;
+        int16_t delta = (b >> 4) & 0x0f;
+        if (delta == 0) fid = (int16_t)read_zigzag32(r);
+        else fid += delta;
+        (void)fid;
+        if (ttype == 1 || ttype == 2) continue; // bool true/false encoded in type
+        if (skip_thrift_value(r, ttype) != 0) return -1;
+    }
+    return -1;
+}
+
+static int skip_thrift_value(Reader *r, int ttype) {
+    switch (ttype) {
+        case 1: case 2: return 0;
+        case 3: if (r->p >= r->end) return -1; r->p += 1; return 0;
+        case 4: case 5: case 6: (void)read_varint(r); return 0;
+        case 7: if (r->p + 8 > r->end) return -1; r->p += 8; return 0;
+        case 8: {
+            uint64_t len = read_varint(r);
+            if (r->p + len > r->end) return -1;
+            r->p += len;
+            return 0;
+        }
+        case 9: case 10: {
+            if (r->p >= r->end) return -1;
+            uint8_t lb = *r->p++;
+            uint64_t sz = (lb >> 4) & 0x0f;
+            int etype = lb & 0x0f;
+            if (sz == 15) sz = read_varint(r);
+            for (uint64_t i = 0; i < sz; i++) {
+                if (skip_thrift_value(r, etype) != 0) return -1;
+            }
+            return 0;
+        }
+        case 11: {
+            uint64_t sz = read_varint(r);
+            if (sz == 0) return 0;
+            if (r->p >= r->end) return -1;
+            uint8_t kv = *r->p++;
+            int kt = (kv >> 4) & 0x0f, vt = kv & 0x0f;
+            for (uint64_t i = 0; i < sz; i++) {
+                if (skip_thrift_value(r, kt) != 0 || skip_thrift_value(r, vt) != 0) return -1;
+            }
+            return 0;
+        }
+        case 12: return skip_thrift_struct(r);
+        default: return -1;
+    }
+}
+
+typedef struct {
+    int32_t page_type;      // 0=DATA_PAGE, 2=DICTIONARY_PAGE, 3=DATA_PAGE_V2
+    int32_t uncomp_size;
+    int32_t comp_size;
+    int32_t num_values;
+    int32_t encoding;       // 0=PLAIN, 2=PLAIN_DICTIONARY, 8=RLE_DICTIONARY
+    int32_t def_len_v2;
+    int32_t rep_len_v2;
+    int32_t is_comp_v2;
+    size_t  data_offset;    // offset from start of file
+} PageDesc;
+
+static int parse_page_header(const uint8_t *base, size_t file_size, size_t off, PageDesc *pd) {
+    memset(pd, 0, sizeof(*pd));
+    pd->is_comp_v2 = 1;
+    Reader r = { base + off, base + file_size };
+    int16_t fid = 0;
+    while (r.p < r.end) {
+        uint8_t b = *r.p++;
+        if (b == 0) {
+            pd->data_offset = (size_t)(r.p - base);
+            return 0;
+        }
+        int ttype = b & 0x0f;
+        int16_t delta = (b >> 4) & 0x0f;
+        if (delta == 0) fid = (int16_t)read_zigzag32(&r);
+        else fid += delta;
+
+        if (fid == 1 && ttype == 5) pd->page_type = read_zigzag32(&r);
+        else if (fid == 2 && ttype == 5) pd->uncomp_size = read_zigzag32(&r);
+        else if (fid == 3 && ttype == 5) pd->comp_size = read_zigzag32(&r);
+        else if (fid == 5 && ttype == 12) {
+            // DataPageHeader
+            int16_t sfid = 0;
+            while (r.p < r.end) {
+                uint8_t sb = *r.p++;
+                if (sb == 0) break;
+                int st = sb & 0x0f;
+                int16_t sd = (sb >> 4) & 0x0f;
+                if (sd == 0) sfid = (int16_t)read_zigzag32(&r);
+                else sfid += sd;
+                if (sfid == 1 && st == 5) pd->num_values = read_zigzag32(&r);
+                else if (sfid == 2 && st == 5) pd->encoding = read_zigzag32(&r);
+                else if (st != 1 && st != 2) { if (skip_thrift_value(&r, st) != 0) return -1; }
+            }
+        } else if (fid == 7 && ttype == 12) {
+            // DictionaryPageHeader
+            int16_t sfid = 0;
+            while (r.p < r.end) {
+                uint8_t sb = *r.p++;
+                if (sb == 0) break;
+                int st = sb & 0x0f;
+                int16_t sd = (sb >> 4) & 0x0f;
+                if (sd == 0) sfid = (int16_t)read_zigzag32(&r);
+                else sfid += sd;
+                if (sfid == 1 && st == 5) pd->num_values = read_zigzag32(&r);
+                else if (sfid == 2 && st == 5) pd->encoding = read_zigzag32(&r);
+                else if (st != 1 && st != 2) { if (skip_thrift_value(&r, st) != 0) return -1; }
+            }
+        } else if (fid == 8 && ttype == 12) {
+            // DataPageHeaderV2
+            int16_t sfid = 0;
+            while (r.p < r.end) {
+                uint8_t sb = *r.p++;
+                if (sb == 0) break;
+                int st = sb & 0x0f;
+                int16_t sd = (sb >> 4) & 0x0f;
+                if (sd == 0) sfid = (int16_t)read_zigzag32(&r);
+                else sfid += sd;
+                if (sfid == 1 && st == 5) pd->num_values = read_zigzag32(&r);
+                else if (sfid == 4 && st == 5) pd->encoding = read_zigzag32(&r);
+                else if (sfid == 5 && st == 5) pd->def_len_v2 = read_zigzag32(&r);
+                else if (sfid == 6 && st == 5) pd->rep_len_v2 = read_zigzag32(&r);
+                else if (sfid == 7 && (st == 1 || st == 2)) pd->is_comp_v2 = (st == 1) ? 1 : 0;
+                else if (st != 1 && st != 2) { if (skip_thrift_value(&r, st) != 0) return -1; }
+            }
+        } else if (ttype != 1 && ttype != 2) {
+            if (skip_thrift_value(&r, ttype) != 0) return -1;
+        }
+    }
+    return -1;
+}
+
+// ============================================================================
+// 3. RLE/Bit-packed Dictionary Index Decoder
+// ============================================================================
+static int decode_rle_dict_indices(const uint8_t *src, size_t src_len, int32_t num_values, uint32_t *out) {
+    if (src_len < 1) return -1;
+    int bw = src[0];
+    size_t pos = 1;
+    int32_t produced = 0;
+    if (bw == 0) {
+        memset(out, 0, (size_t)num_values * sizeof(uint32_t));
+        return 0;
+    }
+    uint32_t mask = (bw == 32) ? 0xFFFFFFFFU : ((1U << bw) - 1U);
+    int byte_w = (bw + 7) >> 3;
+
+    while (produced < num_values && pos < src_len) {
+        uint64_t hdr = 0;
+        int shift = 0;
+        while (pos < src_len && shift < 64) {
+            uint8_t b = src[pos++];
+            hdr |= (uint64_t)(b & 0x7f) << shift;
+            if (!(b & 0x80)) break;
+            shift += 7;
+        }
+        if ((hdr & 1) == 0) {
+            // RLE run
+            int32_t count = (int32_t)(hdr >> 1);
+            if (pos + (size_t)byte_w > src_len) return -2;
+            uint32_t val = 0;
+            for (int i = 0; i < byte_w; i++) val |= (uint32_t)src[pos++] << (8 * i);
+            int32_t n = (produced + count > num_values) ? (num_values - produced) : count;
+            for (int32_t i = 0; i < n; i++) out[produced++] = val;
+        } else {
+            // Bit-packed run of (hdr >> 1) * 8 values
+            int32_t groups = (int32_t)(hdr >> 1);
+            int32_t count = groups * 8;
+            size_t bytes_needed = (size_t)groups * (size_t)bw;
+            if (pos + bytes_needed > src_len) return -3;
+            uint64_t bitbuf = 0;
+            int bits = 0;
+            size_t end_pos = pos + bytes_needed;
+            for (int32_t i = 0; i < count; i++) {
+                while (bits < bw && pos < end_pos) {
+                    bitbuf |= (uint64_t)src[pos++] << bits;
+                    bits += 8;
+                }
+                uint32_t val = (uint32_t)(bitbuf & mask);
+                bitbuf >>= bw;
+                bits -= bw;
+                if (produced < num_values) out[produced++] = val;
+            }
+            pos = end_pos;
+        }
+    }
+    return (produced == num_values) ? 0 : -4;
+}
+
+// ============================================================================
+// 4. Two-Pass 16-Thread Parquet Snappy String Column -> 0xFF-Delimited Buffer
+// ============================================================================
+typedef struct {
+    const uint8_t *ptr;
+    uint32_t       len;
+} StrSlice;
+
+typedef struct {
+    PageDesc desc;
+    size_t   uncomp_off;
+    size_t   payload_off;
+    size_t   payload_len;
+    int64_t  delim_bytes;
+    int64_t  out_byte_base;
+    int64_t  row_base;
+    int32_t  has_empty;
+} PageWork;
+
+typedef struct {
+    const uint8_t  *file_base;
+    uint8_t        *uncomp_arena;
+    PageWork       *pages;
+    int32_t         num_pages;
+    int32_t         next_page;
+    const StrSlice *dict;
+    int32_t         dict_len;
+    uint8_t        *out_buf;
+    uint8_t         sep;
+    int             error;
+} PqPool;
+
+static void *pq_phase1_worker(void *arg) {
+    PqPool *pool = (PqPool *)arg;
+    for (;;) {
+        int32_t idx = __atomic_fetch_add(&pool->next_page, 1, __ATOMIC_RELAXED);
+        if (idx >= pool->num_pages) break;
+        PageWork *pw = &pool->pages[idx];
+        PageDesc *pd = &pw->desc;
+        uint8_t *dst = pool->uncomp_arena + pw->uncomp_off;
+
+        size_t ulen = 0;
+        const uint8_t *src = pool->file_base + pd->data_offset;
+        if (pd->page_type == 0) {
+            if (snappy_decompress(src, (size_t)pd->comp_size, dst, (size_t)pd->uncomp_size, &ulen) != 0) {
+                __atomic_store_n(&pool->error, -10, __ATOMIC_RELAXED);
+                break;
+            }
+            // Skip 4-byte def_level_len + def_levels
+            if (ulen < 4) { __atomic_store_n(&pool->error, -11, __ATOMIC_RELAXED); break; }
+            uint32_t dlen;
+            memcpy(&dlen, dst, 4);
+            if (4 + (size_t)dlen > ulen) { __atomic_store_n(&pool->error, -12, __ATOMIC_RELAXED); break; }
+            pw->payload_off = pw->uncomp_off + 4 + (size_t)dlen;
+            pw->payload_len = ulen - 4 - (size_t)dlen;
+        } else if (pd->page_type == 3) {
+            size_t lvl_bytes = (size_t)pd->def_len_v2 + (size_t)pd->rep_len_v2;
+            size_t comp_val_len = (size_t)pd->comp_size - lvl_bytes;
+            size_t uncomp_val_len = (size_t)pd->uncomp_size - lvl_bytes;
+            if (pd->is_comp_v2) {
+                if (snappy_decompress(src + lvl_bytes, comp_val_len, dst, uncomp_val_len, &ulen) != 0) {
+                    __atomic_store_n(&pool->error, -13, __ATOMIC_RELAXED);
+                    break;
+                }
+            } else {
+                memcpy(dst, src + lvl_bytes, uncomp_val_len);
+                ulen = uncomp_val_len;
+            }
+            pw->payload_off = pw->uncomp_off;
+            pw->payload_len = ulen;
+        } else {
+            __atomic_store_n(&pool->error, -14, __ATOMIC_RELAXED);
+            break;
+        }
+
+        // Measure exact delimited byte size for this page
+        const uint8_t *p = pool->uncomp_arena + pw->payload_off;
+        size_t plen = pw->payload_len;
+        int64_t bytes = 0;
+        int32_t empty = 0;
+
+        if (pd->encoding == 0) {
+            // PLAIN: num_values * (u32 len + bytes)
+            size_t cur = 0;
+            for (int32_t i = 0; i < pd->num_values; i++) {
+                if (cur + 4 > plen) { __atomic_store_n(&pool->error, -15, __ATOMIC_RELAXED); break; }
+                uint32_t slen;
+                memcpy(&slen, p + cur, 4);
+                cur += 4 + slen;
+                if (slen == 0) empty = 1;
+                bytes += (int64_t)slen + 1; // +1 for sep
+            }
+        } else if (pd->encoding == 2 || pd->encoding == 8) {
+            // RLE_DICTIONARY / PLAIN_DICTIONARY
+            uint32_t *idxs = (uint32_t *)malloc((size_t)pd->num_values * sizeof(uint32_t));
+            if (!idxs || decode_rle_dict_indices(p, plen, pd->num_values, idxs) != 0) {
+                free(idxs);
+                __atomic_store_n(&pool->error, -16, __ATOMIC_RELAXED);
+                break;
+            }
+            for (int32_t i = 0; i < pd->num_values; i++) {
+                uint32_t di = idxs[i];
+                if ((int32_t)di >= pool->dict_len) { free(idxs); __atomic_store_n(&pool->error, -17, __ATOMIC_RELAXED); break; }
+                uint32_t slen = pool->dict[di].len;
+                if (slen == 0) empty = 1;
+                bytes += (int64_t)slen + 1;
+            }
+            free(idxs);
+        } else {
+            __atomic_store_n(&pool->error, -18, __ATOMIC_RELAXED);
+            break;
+        }
+        pw->delim_bytes = bytes;
+        pw->has_empty = empty;
+    }
+    return NULL;
+}
+
+static void *pq_phase2_worker(void *arg) {
+    PqPool *pool = (PqPool *)arg;
+    for (;;) {
+        int32_t idx = __atomic_fetch_add(&pool->next_page, 1, __ATOMIC_RELAXED);
+        if (idx >= pool->num_pages) break;
+        PageWork *pw = &pool->pages[idx];
+        PageDesc *pd = &pw->desc;
+        const uint8_t *p = pool->uncomp_arena + pw->payload_off;
+        size_t plen = pw->payload_len;
+        uint8_t *out = pool->out_buf + pw->out_byte_base;
+        int64_t cursor = 0;
+        int64_t rbase = pw->row_base;
+
+        if (pd->encoding == 0) {
+            size_t cur = 0;
+            for (int32_t i = 0; i < pd->num_values; i++) {
+                if (rbase + i > 0) out[cursor - 1] = pool->sep;
+                uint32_t slen;
+                memcpy(&slen, p + cur, 4);
+                cur += 4;
+                if (slen > 0) {
+                    memcpy(out + cursor, p + cur, slen);
+                    cursor += slen;
+                    cur += slen;
+                }
+                cursor += 1;
+            }
+        } else {
+            uint32_t *idxs = (uint32_t *)malloc((size_t)pd->num_values * sizeof(uint32_t));
+            decode_rle_dict_indices(p, plen, pd->num_values, idxs);
+            for (int32_t i = 0; i < pd->num_values; i++) {
+                if (rbase + i > 0) out[cursor - 1] = pool->sep;
+                StrSlice sl = pool->dict[idxs[i]];
+                if (sl.len > 0) {
+                    memcpy(out + cursor, sl.ptr, sl.len);
+                    cursor += sl.len;
+                }
+                cursor += 1;
+            }
+            free(idxs);
+        }
+    }
+    return NULL;
+}
+
+// Decodes a single Snappy-compressed non-null string column chunk into a newly
+// allocated MADV_HUGEPAGE buffer (or into a caller-provided memfd).
+int cetris_decode_parquet_snappy_to_fd(
+    const char *parquet_path,
+    int64_t     col_start_offset,
+    int64_t     col_total_compressed,
+    int64_t     expected_rows,
+    int         out_fd,
+    uint8_t     sep,
+    int32_t     num_threads,
+    int64_t    *out_size_bytes
+) {
+    int fd = open(parquet_path, O_RDONLY);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0) { close(fd); return -2; }
+    size_t file_size = (size_t)st.st_size;
+    const uint8_t *file_base = (const uint8_t *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (file_base == MAP_FAILED) return -3;
+
+    size_t cur = (size_t)col_start_offset;
+    size_t col_end = (size_t)(col_start_offset + col_total_compressed);
+    if (col_end > file_size) { munmap((void *)file_base, file_size); return -4; }
+
+    // 1. Scan uncompressed Thrift Compact PageHeaders (< 0.2 ms)
+    int32_t cap_pages = 1024;
+    PageWork *pages = (PageWork *)malloc((size_t)cap_pages * sizeof(PageWork));
+    int32_t num_pages = 0;
+    PageDesc dict_desc;
+    int has_dict = 0;
+    size_t total_uncomp = 0;
+    int64_t total_rows = 0;
+
+    while (cur < col_end && total_rows < expected_rows) {
+        PageDesc pd;
+        if (parse_page_header(file_base, file_size, cur, &pd) != 0) {
+            free(pages); munmap((void *)file_base, file_size); return -5;
+        }
+        cur = pd.data_offset + (size_t)pd.comp_size;
+        if (pd.page_type == 2) {
+            dict_desc = pd;
+            has_dict = 1;
+        } else if (pd.page_type == 0 || pd.page_type == 3) {
+            if (num_pages == cap_pages) {
+                cap_pages *= 2;
+                pages = (PageWork *)realloc(pages, (size_t)cap_pages * sizeof(PageWork));
+            }
+            memset(&pages[num_pages], 0, sizeof(PageWork));
+            pages[num_pages].desc = pd;
+            pages[num_pages].uncomp_off = total_uncomp;
+            pages[num_pages].row_base = total_rows;
+            total_uncomp += (size_t)pd.uncomp_size;
+            total_rows += pd.num_values;
+            num_pages++;
+        } else {
+            break;
+        }
+    }
+
+    if (total_rows != expected_rows || num_pages == 0) {
+        free(pages); munmap((void *)file_base, file_size); return -6;
+    }
+
+    // 2. Decode dictionary page if present
+    uint8_t *dict_buf = NULL;
+    StrSlice *dict_slices = NULL;
+    int32_t dict_len = 0;
+    if (has_dict) {
+        dict_buf = (uint8_t *)malloc((size_t)dict_desc.uncomp_size);
+        size_t d_ulen = 0;
+        if (!dict_buf || snappy_decompress(file_base + dict_desc.data_offset, (size_t)dict_desc.comp_size,
+                                           dict_buf, (size_t)dict_desc.uncomp_size, &d_ulen) != 0) {
+            free(dict_buf); free(pages); munmap((void *)file_base, file_size); return -7;
+        }
+        dict_len = dict_desc.num_values;
+        dict_slices = (StrSlice *)malloc((size_t)dict_len * sizeof(StrSlice));
+        size_t dpos = 0;
+        for (int32_t i = 0; i < dict_len; i++) {
+            uint32_t slen;
+            memcpy(&slen, dict_buf + dpos, 4);
+            dpos += 4;
+            dict_slices[i].ptr = dict_buf + dpos;
+            dict_slices[i].len = slen;
+            dpos += slen;
+        }
+    }
+
+    // 3. Allocate uncompressed arena with MADV_HUGEPAGE
+    uint8_t *uncomp_arena = NULL;
+    if (posix_memalign((void **)&uncomp_arena, 1UL << 21, total_uncomp ? total_uncomp : 4096) != 0) {
+        free(dict_slices); free(dict_buf); free(pages); munmap((void *)file_base, file_size); return -8;
+    }
+    hint_hp(uncomp_arena, total_uncomp);
+
+    if (num_threads < 1) num_threads = 1;
+    if (num_threads > 64) num_threads = 64;
+    if (num_pages < num_threads) num_threads = num_pages;
+
+    PqPool pool = {
+        .file_base = file_base,
+        .uncomp_arena = uncomp_arena,
+        .pages = pages,
+        .num_pages = num_pages,
+        .next_page = 0,
+        .dict = dict_slices,
+        .dict_len = dict_len,
+        .out_buf = NULL,
+        .sep = sep,
+        .error = 0,
+    };
+
+    pthread_t threads[64];
+    for (int t = 0; t < num_threads; t++) pthread_create(&threads[t], NULL, pq_phase1_worker, &pool);
+    for (int t = 0; t < num_threads; t++) pthread_join(threads[t], NULL);
+
+    if (pool.error != 0) {
+        free(uncomp_arena); free(dict_slices); free(dict_buf); free(pages);
+        munmap((void *)file_base, file_size);
+        return pool.error;
+    }
+
+    // Prefix sum for exact output offsets
+    int64_t total_out = 0;
+    for (int32_t i = 0; i < num_pages; i++) {
+        if (pages[i].has_empty) {
+            free(uncomp_arena); free(dict_slices); free(dict_buf); free(pages);
+            munmap((void *)file_base, file_size);
+            return -20; // fallback if empty string present
+        }
+        pages[i].out_byte_base = total_out;
+        total_out += pages[i].delim_bytes;
+    }
+    if (total_out > 0) total_out -= 1; // no trailing sep
+
+    if (ftruncate(out_fd, (off_t)total_out) != 0) {
+        free(uncomp_arena); free(dict_slices); free(dict_buf); free(pages);
+        munmap((void *)file_base, file_size);
+        return -21;
+    }
+    uint8_t *out_buf = (uint8_t *)mmap(NULL, (size_t)total_out, PROT_READ | PROT_WRITE, MAP_SHARED, out_fd, 0);
+    if (out_buf == MAP_FAILED) {
+        free(uncomp_arena); free(dict_slices); free(dict_buf); free(pages);
+        munmap((void *)file_base, file_size);
+        return -22;
+    }
+    pool.out_buf = out_buf;
+    pool.next_page = 0;
+
+    for (int t = 0; t < num_threads; t++) pthread_create(&threads[t], NULL, pq_phase2_worker, &pool);
+    for (int t = 0; t < num_threads; t++) pthread_join(threads[t], NULL);
+
+    munmap(out_buf, (size_t)total_out);
+    free(uncomp_arena);
+    free(dict_slices);
+    free(dict_buf);
+    free(pages);
+    munmap((void *)file_base, file_size);
+
+    if (out_size_bytes) *out_size_bytes = total_out;
+    return 0;
+}

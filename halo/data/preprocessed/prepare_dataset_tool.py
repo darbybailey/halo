@@ -436,8 +436,20 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             ))
         if not config.is_vlm and config.mode == "text":
             from concurrent.futures import ThreadPoolExecutor
+            from halo.data.pipeline.cetris.cetris_py import try_decode_parquet_cetris
+            from halo.data.sources.paths import data_file_builder, parse_dataset_source
+
+            def _load_fast_or_std():
+                if not args.test_size and not config.train_on_completions_only:
+                    st, _, key = parse_dataset_source(args.input)
+                    if st == "local" and data_file_builder(key) == "parquet" and os.path.isfile(key):
+                        pre = try_decode_parquet_cetris(key, text_field=config.text_field, num_threads=16)
+                        if pre is not None:
+                            return {"train": pre}
+                return load_input_dataset(args, columns=proj_cols)
+
             with ThreadPoolExecutor(max_workers=1) as _ex:
-                _ds_fut = _ex.submit(load_input_dataset, args, proj_cols)
+                _ds_fut = _ex.submit(_load_fast_or_std)
                 tokenizer_or_processor = _try_load_fast_text_tokenizer(config) or load_tokenizer(config)
                 dataset = _ds_fut.result()
         else:

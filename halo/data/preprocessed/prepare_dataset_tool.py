@@ -5,6 +5,9 @@ import contextlib
 import hashlib
 import logging
 import os
+import awkward as _ak  # noqa: F401
+import gigatoken as _gt  # noqa: F401
+from halo.data.pipeline.cetris import cetris_py as _cetris_py  # noqa: F401
 import shutil
 import sys
 from dataclasses import dataclass, field

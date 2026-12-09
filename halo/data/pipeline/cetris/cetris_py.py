@@ -239,7 +239,14 @@ def pack_bfd_arrow_u32_to_i32(
 
 
 _BPE_LIB: ctypes.CDLL | None = None
-_QWEN3_PRETOK_REGEX = "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+_QWEN3_PRETOK_REGEX = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+_O200K_PRETOK_REGEX = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+_TEKKEN_PRETOK_REGEX = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+_PRETOK_MODE_BY_REGEX = {
+    _QWEN3_PRETOK_REGEX: 0,
+    _O200K_PRETOK_REGEX: 1,
+    _TEKKEN_PRETOK_REGEX: 2,
+}
 
 
 def _load_bpe_lib() -> ctypes.CDLL:
@@ -247,7 +254,7 @@ def _load_bpe_lib() -> ctypes.CDLL:
     if _BPE_LIB is not None:
         return _BPE_LIB
     src = Path(__file__).with_name("cetris_bpe.c")
-    so_path = Path("/tmp") / f"libcetris_bpe_v5_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_bpe_v6_{os.getuid()}.so"
     if not so_path.exists() or so_path.stat().st_mtime < src.stat().st_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
         subprocess.run(
@@ -265,6 +272,7 @@ def _load_bpe_lib() -> ctypes.CDLL:
         ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
         ctypes.c_uint32, ctypes.c_uint32,
         ctypes.c_char_p, ctypes.c_uint32, ctypes.c_uint32,
+        ctypes.c_uint32, ctypes.c_uint32,
     ]
     lib.cetris_bpe_open.restype = ctypes.c_void_p
     lib.cetris_bpe_open.argtypes = [ctypes.c_char_p]
@@ -307,8 +315,8 @@ class _CetrisBpeBufOwner:
             self._offs_ptr = 0
 
 
-def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int] | None:
-    """Open or compile /tmp-mmapped C BPE table for verified Qwen3-family ByteLevel BPE."""
+def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | None] | None:
+    """Open or compile /tmp-mmapped C BPE table for Qwen3, o200k, and Tekken ByteLevel BPE."""
     import hashlib
     import json
     import struct
@@ -322,20 +330,22 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int] | None:
         key = hashlib.sha256(
             f"{os.path.realpath(tok_json)}:{st.st_size}:{st.st_mtime_ns}".encode()
         ).hexdigest()[:16]
-        bin_path = f"/tmp/cetris_bpe_v4_{os.getuid()}_{key}.bin"
-        unsup_path = f"/tmp/cetris_bpe_v4_{os.getuid()}_{key}.unsupported"
+        bin_path = f"/tmp/cetris_bpe_v6_{os.getuid()}_{key}.bin"
+        meta_path = f"/tmp/cetris_bpe_v6_{os.getuid()}_{key}.meta.json"
+        unsup_path = f"/tmp/cetris_bpe_v6_{os.getuid()}_{key}.unsupported"
         if os.path.isfile(unsup_path):
             return None
 
         lib = _load_bpe_lib()
-        if not os.path.isfile(bin_path):
+        eos_id_meta: int | None = None
+        if not os.path.isfile(bin_path) or not os.path.isfile(meta_path):
             cfg = json.loads(Path(tok_json).read_bytes())
             norm = cfg.get("normalizer")
             if norm is not None and norm.get("type") != "NFC":
                 Path(unsup_path).touch()
                 return None
             model = cfg.get("model", {})
-            if model.get("type") != "BPE":
+            if model.get("type") != "BPE" or model.get("byte_fallback", False):
                 Path(unsup_path).touch()
                 return None
             pre = cfg.get("pre_tokenizer") or {}
@@ -346,21 +356,35 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int] | None:
                 or pts[0].get("type") != "Split"
                 or pts[0].get("behavior") != "Isolated"
                 or pts[0].get("invert", False)
-                or (pts[0].get("pattern") or {}).get("Regex") != _QWEN3_PRETOK_REGEX
                 or pts[1].get("type") != "ByteLevel"
                 or pts[1].get("add_prefix_space", False)
-                or pts[1].get("trim_offsets", False)
                 or pts[1].get("use_regex", False)
+            ):
+                Path(unsup_path).touch()
+                return None
+
+            pretok_mode = _PRETOK_MODE_BY_REGEX.get((pts[0].get("pattern") or {}).get("Regex"))
+            if pretok_mode is None:
+                Path(unsup_path).touch()
+                return None
+
+            added = cfg.get("added_tokens", [])
+            if any(
+                t.get("lstrip") or t.get("rstrip") or t.get("single_word") or t.get("normalized")
+                or len(t["content"].encode("utf-8")) > 56
+                for t in added
             ):
                 Path(unsup_path).touch()
                 return None
 
             vocab = model["vocab"]
             merges = model["merges"]
+            ignore_merges = 1 if model.get("ignore_merges", False) else 0
+
             bs = (
                 list(range(ord("!"), ord("~") + 1))
-                + list(range(ord("¡"), ord("¬") + 1))
-                + list(range(ord("®"), ord("ÿ") + 1))
+                + list(range(ord("\xa1"), ord("\xac") + 1))
+                + list(range(ord("\xae"), ord("\xff") + 1))
             )
             cs, n = bs[:], 0
             for b in range(256):
@@ -368,20 +392,37 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int] | None:
                     bs.append(b)
                     cs.append(256 + n)
                     n += 1
-            byte_to_id = np.array([vocab[chr(c)] for _, c in sorted(zip(bs, cs))], dtype=np.uint32)
+            byte_chars = [chr(c) for _, c in sorted(zip(bs, cs))]
+            if any(ch not in vocab for ch in byte_chars):
+                Path(unsup_path).touch()
+                return None
+            byte_to_id = np.array([vocab[ch] for ch in byte_chars], dtype=np.uint32)
             uni_to_byte = {chr(c): b for b, c in zip(bs, cs)}
 
-            ucat_path = f"/tmp/cetris_ucat_v1_{os.getuid()}.bin"
-            if os.path.isfile(ucat_path) and os.path.getsize(ucat_path) == 278528:
+            ucat_path = f"/tmp/cetris_ucat_v2_{os.getuid()}.bin"
+            if os.path.isfile(ucat_path) and os.path.getsize(ucat_path) == 557056:
                 ucat_bytes = Path(ucat_path).read_bytes()
             else:
-                ucat = bytearray(278528)
+                ucat = bytearray(557056)
                 ws_extra = {0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x85}
                 for cp in range(0x110000):
                     cat = unicodedata.category(chr(cp))
-                    v = 1 if cat[0] == "L" else (2 if cat[0] == "N" else (3 if cat in ("Zs", "Zl", "Zp") or cp in ws_extra else 0))
+                    if cat == "Ll":
+                        v = 1
+                    elif cat in ("Lu", "Lt"):
+                        v = 2
+                    elif cat in ("Lm", "Lo"):
+                        v = 3
+                    elif cat[0] == "M":
+                        v = 4
+                    elif cat[0] == "N":
+                        v = 5
+                    elif cat in ("Zs", "Zl", "Zp") or cp in ws_extra:
+                        v = 6
+                    else:
+                        v = 0
                     if v:
-                        ucat[cp >> 2] |= v << ((cp & 3) * 2)
+                        ucat[cp >> 1] |= (v << 4) if (cp & 1) else v
                 ucat_bytes = bytes(ucat)
                 tmp_u = f"{ucat_path}.{os.getpid()}.tmp"
                 Path(tmp_u).write_bytes(ucat_bytes)
@@ -397,7 +438,7 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int] | None:
             v_chunks, v_offs, v_ids = [], [0], []
             cur = 0
             for tok_str, tid in vocab.items():
-                if 2 <= len(tok_str) <= 11:
+                if len(tok_str) >= 2 and (len(tok_str) <= 11 or ignore_merges):
                     raw = bytes(uni_to_byte[ch] for ch in tok_str)
                     v_chunks.append(raw)
                     cur += len(raw)
@@ -407,13 +448,35 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int] | None:
             vocab_offs = np.array(v_offs, dtype=np.uint32)
             vocab_ids = np.array(v_ids, dtype=np.uint32)
 
-            added = cfg.get("added_tokens", [])
             specials = sorted(added, key=lambda t: -len(t["content"]))
             specials_raw = b"".join(
                 struct.pack("<II56s", sp["id"], len(sp["content"].encode("utf-8")), sp["content"].encode("utf-8"))
                 for sp in specials
             )
             vocab_size = len(vocab) + sum(1 for sp in added if sp["content"] not in vocab)
+            direct_bits = 18 if len(vocab) <= 160000 else 19
+
+            # Resolve exact HF AutoTokenizer eos_token_id once into sidecar metadata
+            tc_path = os.path.join(model_dir, "tokenizer_config.json")
+            if os.path.isfile(tc_path):
+                tc = json.loads(Path(tc_path).read_bytes())
+                eos_tok = tc.get("eos_token")
+                if isinstance(eos_tok, dict):
+                    eos_tok = eos_tok.get("content")
+                if isinstance(eos_tok, str):
+                    for sp in added:
+                        if sp.get("content") == eos_tok:
+                            eos_id_meta = int(sp["id"])
+                            break
+                    if eos_id_meta is None and eos_tok in vocab:
+                        eos_id_meta = int(vocab[eos_tok])
+            if eos_id_meta is None:
+                cfg_path = os.path.join(model_dir, "config.json")
+                if os.path.isfile(cfg_path):
+                    raw_eos = json.loads(Path(cfg_path).read_bytes()).get("eos_token_id")
+                    raw_eos = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
+                    if raw_eos is not None:
+                        eos_id_meta = int(raw_eos)
 
             tmp_bin = f"{bin_path}.{os.getpid()}.tmp"
             nd = lib.cetris_bpe_build_bin(
@@ -427,19 +490,26 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int] | None:
                 vocab_bytes,
                 vocab_offs.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
                 vocab_ids.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                len(vocab_ids), 18,
+                len(vocab_ids), direct_bits,
                 specials_raw, len(specials), vocab_size,
+                pretok_mode, ignore_merges,
             )
             if nd <= 0:
                 if os.path.exists(tmp_bin):
                     os.unlink(tmp_bin)
                 return None
             os.replace(tmp_bin, bin_path)
+            tmp_meta = f"{meta_path}.{os.getpid()}.tmp"
+            Path(tmp_meta).write_text(json.dumps({"eos_id": eos_id_meta, "vocab_size": vocab_size}))
+            os.replace(tmp_meta, meta_path)
+        else:
+            meta_obj = json.loads(Path(meta_path).read_bytes())
+            eos_id_meta = meta_obj.get("eos_id")
 
         handle = lib.cetris_bpe_open(bin_path.encode("utf-8"))
         if not handle:
             return None
-        return lib, int(handle), int(lib.cetris_bpe_vocab_size(ctypes.c_void_p(handle)))
+        return lib, int(handle), int(lib.cetris_bpe_vocab_size(ctypes.c_void_p(handle))), eos_id_meta
     except Exception:
         return None
 
@@ -846,8 +916,10 @@ def run_cetris_direct_text_bake(
 
     eos_id = None
     if append_eos:
+        if bpe_info is not None and bpe_info[3] is not None:
+            eos_id = int(bpe_info[3])
         cfg_path = os.path.join(model_dir, "config.json")
-        if os.path.exists(cfg_path):
+        if eos_id is None and os.path.exists(cfg_path):
             raw_eos = json.loads(open(cfg_path).read()).get("eos_token_id")
             eos_id = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
         if eos_id is None and gt_tok is not None:
@@ -883,7 +955,7 @@ def run_cetris_direct_text_bake(
         num_out_rows = 0
         batch_rows = 1000
         if bpe_info is not None:
-            bpe_lib, bpe_handle, _ = bpe_info
+            bpe_lib, bpe_handle = bpe_info[0], bpe_info[1]
             active_idx = [i for i in range(n_chunks) if int(c_chunks[i].len) > 0]
             n_groups = 6 if len(active_idx) >= 12 else 1
             step = max(1, (len(active_idx) + n_groups - 1) // n_groups)

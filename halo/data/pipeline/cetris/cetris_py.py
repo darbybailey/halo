@@ -255,7 +255,7 @@ def _load_bpe_lib() -> ctypes.CDLL:
         return _BPE_LIB
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
     pq_src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_engine_v8_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_engine_v10_{os.getuid()}.so"
     latest_mtime = max(bpe_src.stat().st_mtime, pq_src.stat().st_mtime)
     if not so_path.exists() or so_path.stat().st_mtime < latest_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
@@ -981,6 +981,7 @@ def run_cetris_direct_text_bake(
             ch = []
             dst_ptrs = (ctypes.c_void_p * n_chunks)()
             for i in range(n_chunks):
+                ln = int(c_chunks[i].len)
                 if ln > 0:
                     buf = _pybytes_alloc(None, ln)
                     ch.append(buf)
@@ -1042,32 +1043,38 @@ def run_cetris_direct_text_bake(
         if bpe_info is not None:
             bpe_lib, bpe_handle = bpe_info[0], bpe_info[1]
             num_pages = int(bpe_lib.cetris_pq_num_pages(ctypes.c_void_p(pq_handle)))
-            n_groups = 6 if num_pages >= 24 else 1
-            groups = [
-                ((g * num_pages) // n_groups, ((g + 1) * num_pages) // n_groups)
-                for g in range(n_groups)
-                if ((g * num_pages) // n_groups) < (((g + 1) * num_pages) // n_groups)
-            ]
+            if num_pages >= 16:
+                _cuts = [0]
+                _acc = 0.0
+                for _f in (0.32, 0.30, 0.24):
+                    _acc += _f
+                    _cuts.append(max(_cuts[-1] + 1, min(num_pages - 1, int(round(_acc * num_pages)))))
+                _cuts.append(num_pages)
+                groups = [(_cuts[i], _cuts[i + 1]) for i in range(len(_cuts) - 1) if _cuts[i] < _cuts[i + 1]]
+                n_groups = len(groups)
+            else:
+                n_groups = 1
+                groups = [(0, num_pages)]
         else:
             n_groups = 4 if len(chunks) >= 8 else 1
             step = max(1, (len(chunks) + n_groups - 1) // n_groups)
             groups = [chunks[i : i + step] for i in range(0, len(chunks), step)]
 
-        with pa.OSFile(arrow_path, "wb") as sink:
+        with pa.OSFile(arrow_path, "wb") as _raw_sink, pa.BufferedOutputStream(_raw_sink, 16 * 1024 * 1024) as sink:
             with pa.ipc.new_stream(sink, schema) as writer:
-                def _pack_and_write(arr_list: list[pa.LargeListArray]) -> int:
+                def _pack_and_write(arr_list: list[pa.LargeListArray], is_last: bool = False) -> int:
                     written = 0
                     for arr in arr_list:
                         if len(arr) == 0:
                             continue
                         if pack_sequences:
-                            pack_nt = min(4, max(1, num_proc // 4)) if n_groups > 1 else num_proc
+                            pack_nt = (num_proc if (is_last or n_groups == 1 or num_proc < 8) else 2)
                             tbl = pack_bfd_arrow_u32_to_i32(
                                 arr, seq_length=max_length, eos_id=eos_id,
                                 batch_rows=batch_rows, num_threads=pack_nt,
                             )
                         else:
-                            pack_nt = min(4, max(1, num_proc // 4)) if n_groups > 1 else num_proc
+                            pack_nt = (num_proc if (is_last or n_groups == 1 or num_proc < 8) else 2)
                             tbl = append_eos_arrow_u32_to_i32(arr, eos_id=eos_id, num_threads=pack_nt)
                         writer.write_table(tbl)
                         written += tbl.num_rows

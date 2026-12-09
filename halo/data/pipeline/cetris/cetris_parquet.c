@@ -1312,8 +1312,10 @@ void cetris_copy_and_free_chunks_mt(
 typedef struct CetrisBpe CetrisBpe;
 typedef struct {
     void *pcache;
+    void *gpcache;
     void *gs;
     int owns_pcache;
+    int owns_gpcache;
     int owns_gs;
 } CetrisBpeThreadCtx;
 
@@ -1332,6 +1334,8 @@ typedef struct {
     uint8_t       *dict_buf;
     StrSlice      *dict_slices;
     int32_t        dict_len;
+    uint8_t       *scratches[32];
+    size_t         scratch_caps[32];
 } CetrisPqHandle;
 
 CetrisPqHandle *cetris_pq_open(
@@ -1349,7 +1353,6 @@ CetrisPqHandle *cetris_pq_open(
     const uint8_t *file_base = (const uint8_t *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (file_base == MAP_FAILED) return NULL;
-    madvise((void *)file_base, file_size, MADV_WILLNEED);
 
     size_t cur = (size_t)col_start_offset;
     size_t col_end = (size_t)(col_start_offset + col_total_compressed);
@@ -1436,6 +1439,7 @@ int32_t cetris_pq_num_pages(const CetrisPqHandle *h) {
 
 void cetris_pq_close(CetrisPqHandle *h) {
     if (!h) return;
+    for (int i = 0; i < 32; i++) free(h->scratches[i]);
     free(h->dict_slices);
     free(h->dict_buf);
     free(h->page_row_limit);
@@ -1455,7 +1459,7 @@ typedef struct {
 } FusedPageOut;
 
 typedef struct {
-    const CetrisPqHandle *pq;
+    CetrisPqHandle       *pq;
     const CetrisBpe      *bpe;
     int32_t               p0;
     int32_t               p1;
@@ -1478,11 +1482,13 @@ typedef struct {
 static void *fused_pq_bpe_worker(void *arg) {
     FusedWorkerArg *wa = (FusedWorkerArg *)arg;
     FusedGroupShared *sh = wa->sh;
-    const CetrisPqHandle *pq = sh->pq;
+    CetrisPqHandle *pq = sh->pq;
     const CetrisBpe *bpe = sh->bpe;
 
-    size_t scratch_cap = 2ULL << 20;
-    uint8_t *scratch = (uint8_t *)malloc(scratch_cap);
+    int stid = (wa->tid >= 0 && wa->tid < 32) ? wa->tid : -1;
+    size_t scratch_cap = (stid >= 0 && pq->scratch_caps[stid]) ? pq->scratch_caps[stid] : (256ULL << 10);
+    uint8_t *scratch = (stid >= 0 && pq->scratches[stid]) ? pq->scratches[stid] : (uint8_t *)malloc(scratch_cap);
+    if (stid >= 0) { pq->scratches[stid] = scratch; pq->scratch_caps[stid] = scratch_cap; }
     uint32_t *dict_idxs = NULL;
     int32_t dict_idxs_cap = 0;
 
@@ -1499,6 +1505,7 @@ static void *fused_pq_bpe_worker(void *arg) {
         if ((size_t)pd->uncomp_size > scratch_cap) {
             scratch_cap = (size_t)pd->uncomp_size;
             scratch = (uint8_t *)realloc(scratch, scratch_cap);
+            if (stid >= 0) { pq->scratches[stid] = scratch; pq->scratch_caps[stid] = scratch_cap; }
         }
 
         size_t ulen = 0;
@@ -1584,7 +1591,7 @@ static void *fused_pq_bpe_worker(void *arg) {
 
     cetris_bpe_thread_ctx_fini(&ctx);
     free(dict_idxs);
-    free(scratch);
+    if (stid < 0) free(scratch);
 
     pthread_barrier_wait(&sh->barrier);
     int32_t np = sh->p1 - sh->p0;
@@ -1626,7 +1633,7 @@ static void *fused_pq_bpe_worker(void *arg) {
 }
 
 int cetris_pq_encode_pages_bpe_mt(
-    const CetrisPqHandle *pq,
+    CetrisPqHandle *pq,
     const CetrisBpe *bpe,
     int32_t page_start,
     int32_t page_end,

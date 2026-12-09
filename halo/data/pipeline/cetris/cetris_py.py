@@ -128,11 +128,11 @@ def _get_gt_tokenizer(model_dir: str) -> Any:
 
 def _extract_u32_i64_ptrs(pa_arr: pa.LargeListArray):
     num_rows = len(pa_arr)
-    offsets_buf = pa_arr.offsets.buffers()[1]
-    values_buf = pa_arr.values.buffers()[1]
-    in_offsets = np.frombuffer(offsets_buf, dtype=np.int64, count=num_rows + 1)
-    total_tokens = int(in_offsets[num_rows])
-    in_values = np.frombuffer(values_buf, dtype=np.uint32, count=total_tokens)
+    off_buf = pa_arr.buffers()[1]
+    val_buf = pa_arr.values.buffers()[1]
+    in_offsets = np.frombuffer(off_buf, dtype=np.int64)[pa_arr.offset : pa_arr.offset + num_rows + 1]
+    in_values = np.frombuffer(val_buf, dtype=np.uint32)[pa_arr.values.offset :]
+    total_tokens = int(in_offsets[num_rows] - in_offsets[0]) if num_rows > 0 else 0
     return in_values, in_offsets, num_rows, total_tokens
 
 

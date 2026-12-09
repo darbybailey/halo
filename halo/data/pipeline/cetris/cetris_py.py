@@ -541,6 +541,9 @@ def run_cetris_direct_text_bake(
         return False
 
     os.environ.setdefault("RAYON_NUM_THREADS", str(num_proc))
+    import awkward as ak
+    import gigatoken as gt
+    import pyarrow as pa
     pf = pq.ParquetFile(parquet_path)
     md = pf.metadata
     if md.num_row_groups != 1 or text_field not in pf.schema_arrow.names:

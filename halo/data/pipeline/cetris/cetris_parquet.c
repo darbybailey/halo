@@ -1256,3 +1256,53 @@ int cetris_decode_parquet_snappy_macro_batches(
     }
     return 0;
 }
+
+
+typedef struct {
+    const CetrisByteChunk *chunks;
+    char **dsts;
+    int n_chunks;
+    int tid;
+    int n_threads;
+} CopyWorkerArg;
+
+static void *copy_worker(void *arg) {
+    CopyWorkerArg *w = (CopyWorkerArg *)arg;
+    for (int i = w->tid; i < w->n_chunks; i += w->n_threads) {
+        if (w->chunks[i].ptr && w->chunks[i].len > 0 && w->dsts[i]) {
+            memcpy(w->dsts[i], w->chunks[i].ptr, (size_t)w->chunks[i].len);
+        }
+        if (w->chunks[i].ptr) {
+            free((void *)w->chunks[i].ptr);
+        }
+    }
+    return NULL;
+}
+
+void cetris_copy_and_free_chunks_mt(
+    CetrisByteChunk *chunks,
+    char **dsts,
+    int n_chunks,
+    int num_threads
+) {
+    if (n_chunks <= 0) return;
+    int nt = num_threads < 1 ? 1 : (num_threads > n_chunks ? n_chunks : num_threads);
+    if (nt > 32) nt = 32;
+    pthread_t threads[32];
+    CopyWorkerArg args[32];
+    for (int t = 0; t < nt; t++) {
+        args[t].chunks = chunks;
+        args[t].dsts = dsts;
+        args[t].n_chunks = n_chunks;
+        args[t].tid = t;
+        args[t].n_threads = nt;
+        pthread_create(&threads[t], NULL, copy_worker, &args[t]);
+    }
+    for (int t = 0; t < nt; t++) {
+        pthread_join(threads[t], NULL);
+    }
+    for (int i = 0; i < n_chunks; i++) {
+        chunks[i].ptr = NULL;
+        chunks[i].len = 0;
+    }
+}

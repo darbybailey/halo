@@ -244,7 +244,7 @@ def _load_pq_lib() -> ctypes.CDLL:
     if _PQ_LIB is not None:
         return _PQ_LIB
     src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_pq_v2_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_pq_v3_{os.getuid()}.so"
     if not so_path.exists() or so_path.stat().st_mtime < src.stat().st_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
         subprocess.run(
@@ -266,6 +266,13 @@ def _load_pq_lib() -> ctypes.CDLL:
     lib.cetris_decode_parquet_snappy_macro_batches.restype = ctypes.c_int
     lib.cetris_free_chunks.argtypes = [ctypes.POINTER(_CetrisByteChunk), ctypes.c_int32]
     lib.cetris_free_chunks.restype = None
+    lib.cetris_copy_and_free_chunks_mt.argtypes = [
+        ctypes.POINTER(_CetrisByteChunk),
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_int,
+        ctypes.c_int,
+    ]
+    lib.cetris_copy_and_free_chunks_mt.restype = None
     _PQ_LIB = lib
     return lib
 
@@ -589,21 +596,25 @@ def run_cetris_direct_text_bake(
     if rc != 0:
         return False
 
-    try:
-        use_mv = _gt_accepts_memoryview(gt)
-        if use_mv:
-            chunks = [
-                memoryview((ctypes.c_char * c_chunks[i].len).from_address(c_chunks[i].ptr)).cast("B")
-                for i in range(n_chunks) if c_chunks[i].len > 0
-            ]
+    _pybytes_alloc = ctypes.pythonapi.PyBytes_FromStringAndSize
+    _pybytes_alloc.argtypes = [ctypes.c_void_p, ctypes.c_ssize_t]
+    _pybytes_alloc.restype = ctypes.py_object
+    _pybytes_ptr = ctypes.pythonapi.PyBytes_AsString
+    _pybytes_ptr.argtypes = [ctypes.py_object]
+    _pybytes_ptr.restype = ctypes.c_void_p
+
+    chunks = []
+    dst_ptrs = (ctypes.c_void_p * n_chunks)()
+    for i in range(n_chunks):
+        ln = int(c_chunks[i].len)
+        if ln > 0:
+            buf = _pybytes_alloc(None, ln)
+            chunks.append(buf)
+            dst_ptrs[i] = _pybytes_ptr(buf)
         else:
-            chunks = [
-                ctypes.string_at(c_chunks[i].ptr, c_chunks[i].len)
-                for i in range(n_chunks) if c_chunks[i].len > 0
-            ]
-        ak_out = gt_tok.encode_batch(gt.BytesSource(chunks, separator=b"\xff"))
-    finally:
-        pq_lib.cetris_free_chunks(c_chunks, n_chunks)
+            dst_ptrs[i] = 0
+    pq_lib.cetris_copy_and_free_chunks_mt(c_chunks, dst_ptrs, n_chunks, num_proc)
+    ak_out = gt_tok.encode_batch(gt.BytesSource(chunks, separator=b"\xff"))
 
     pa_arr = ak.to_arrow(ak_out, extensionarray=False)
 

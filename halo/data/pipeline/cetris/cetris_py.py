@@ -249,13 +249,44 @@ _PRETOK_MODE_BY_REGEX = {
 }
 
 
+class _CetrisPqPackedResult(ctypes.Structure):
+    _fields_ = [
+        ("out_values", ctypes.c_void_p),
+        ("out_offsets", ctypes.c_void_p),
+        ("out_seq_lengths", ctypes.c_void_p),
+        ("out_seq_offsets", ctypes.c_void_p),
+        ("out_num_bins", ctypes.c_int64),
+        ("out_num_tokens", ctypes.c_int64),
+        ("out_num_docs", ctypes.c_int64),
+    ]
+
+
+class _CetrisPackedBufOwner:
+    def __init__(self, lib: ctypes.CDLL, vals: int, offs: int, slens: int, soffs: int):
+        self._lib = lib
+        self._vals = vals
+        self._offs = offs
+        self._slens = slens
+        self._soffs = soffs
+
+    def __del__(self):
+        if self._vals or self._offs or self._slens or self._soffs:
+            self._lib.cetris_pq_free_packed_result(
+                ctypes.c_void_p(self._vals),
+                ctypes.c_void_p(self._offs),
+                ctypes.c_void_p(self._slens),
+                ctypes.c_void_p(self._soffs),
+            )
+            self._vals = self._offs = self._slens = self._soffs = 0
+
+
 def _load_bpe_lib() -> ctypes.CDLL:
     global _BPE_LIB
     if _BPE_LIB is not None:
         return _BPE_LIB
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
     pq_src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_engine_v10_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_engine_v11_{os.getuid()}.so"
     latest_mtime = max(bpe_src.stat().st_mtime, pq_src.stat().st_mtime)
     if not so_path.exists() or so_path.stat().st_mtime < latest_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
@@ -315,6 +346,27 @@ def _load_bpe_lib() -> ctypes.CDLL:
         ctypes.POINTER(ctypes.c_void_p),
         ctypes.POINTER(ctypes.c_size_t),
         ctypes.POINTER(ctypes.c_size_t),
+    ]
+    lib.cetris_pq_carry_new.restype = ctypes.c_void_p
+    lib.cetris_pq_carry_new.argtypes = []
+    lib.cetris_pq_carry_free.argtypes = [ctypes.c_void_p]
+    lib.cetris_pq_free_packed_result.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+    ]
+    lib.cetris_pq_encode_pack_bfd_mt.restype = ctypes.c_int
+    lib.cetris_pq_encode_pack_bfd_mt.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.POINTER(_CetrisPqPackedResult),
     ]
     _BPE_LIB = lib
     return lib
@@ -1043,7 +1095,16 @@ def run_cetris_direct_text_bake(
         if bpe_info is not None:
             bpe_lib, bpe_handle = bpe_info[0], bpe_info[1]
             num_pages = int(bpe_lib.cetris_pq_num_pages(ctypes.c_void_p(pq_handle)))
-            if num_pages >= 16:
+            if num_pages >= 20 and pack_sequences and max_length <= 4096:
+                _cuts = [0]
+                _acc = 0.0
+                for _f in (0.26, 0.26, 0.24, 0.16):
+                    _acc += _f
+                    _cuts.append(max(_cuts[-1] + 1, min(num_pages - 1, int(round(_acc * num_pages)))))
+                _cuts.append(num_pages)
+                groups = [(_cuts[i], _cuts[i + 1]) for i in range(len(_cuts) - 1) if _cuts[i] < _cuts[i + 1]]
+                n_groups = len(groups)
+            elif num_pages >= 16:
                 _cuts = [0]
                 _acc = 0.0
                 for _f in (0.32, 0.30, 0.24):
@@ -1062,95 +1123,176 @@ def run_cetris_direct_text_bake(
 
         with pa.OSFile(arrow_path, "wb") as _raw_sink, pa.BufferedOutputStream(_raw_sink, 16 * 1024 * 1024) as sink:
             with pa.ipc.new_stream(sink, schema) as writer:
-                def _pack_and_write(arr_list: list[pa.LargeListArray], is_last: bool = False) -> int:
-                    written = 0
-                    for arr in arr_list:
-                        if len(arr) == 0:
-                            continue
-                        if pack_sequences:
-                            pack_nt = (num_proc if (is_last or n_groups == 1 or num_proc < 8) else 2)
-                            tbl = pack_bfd_arrow_u32_to_i32(
-                                arr, seq_length=max_length, eos_id=eos_id,
-                                batch_rows=batch_rows, num_threads=pack_nt,
-                            )
-                        else:
-                            pack_nt = (num_proc if (is_last or n_groups == 1 or num_proc < 8) else 2)
-                            tbl = append_eos_arrow_u32_to_i32(arr, eos_id=eos_id, num_threads=pack_nt)
-                        writer.write_table(tbl)
-                        written += tbl.num_rows
-                    return written
+                if bpe_info is not None and pack_sequences and max_length <= 4096:
+                    import queue
+                    import threading
 
-                carry: pa.LargeListArray | None = None
-                pending_fut = None
-                with ThreadPoolExecutor(max_workers=1) as w_ex:
-                    for gi, grp in enumerate(groups):
-                        if bpe_info is not None:
-                            out_toks = ctypes.c_void_p(0)
-                            out_offs = ctypes.c_void_p(0)
-                            out_ndocs = ctypes.c_size_t(0)
-                            out_ntoks = ctypes.c_size_t(0)
-                            p0, p1 = grp
-                            bpe_rc = bpe_lib.cetris_pq_encode_pages_bpe_mt(
+                    write_q: queue.Queue = queue.Queue(maxsize=2)
+                    writer_err: list[BaseException] = []
+
+                    def _io_writer():
+                        try:
+                            while True:
+                                item = write_q.get()
+                                if item is None:
+                                    break
+                                writer.write_table(item)
+                                del item
+                        except BaseException as exc:
+                            writer_err.append(exc)
+
+                    wt = threading.Thread(target=_io_writer, daemon=True)
+                    wt.start()
+                    carry_ptr = bpe_lib.cetris_pq_carry_new()
+                    append_eos_flag = 1 if (append_eos and eos_id is not None) else 0
+                    eos_val = int(eos_id) if eos_id is not None else 0
+                    try:
+                        for gi, (p0, p1) in enumerate(groups):
+                            if writer_err:
+                                raise writer_err[0]
+                            out_res = _CetrisPqPackedResult()
+                            rc = bpe_lib.cetris_pq_encode_pack_bfd_mt(
                                 ctypes.c_void_p(pq_handle),
                                 ctypes.c_void_p(bpe_handle),
                                 p0,
                                 p1,
+                                ctypes.c_void_p(carry_ptr),
+                                1 if gi == len(groups) - 1 else 0,
+                                batch_rows,
+                                max_length,
+                                eos_val,
+                                append_eos_flag,
                                 num_proc,
-                                ctypes.byref(out_toks),
-                                ctypes.byref(out_offs),
-                                ctypes.byref(out_ndocs),
-                                ctypes.byref(out_ntoks),
+                                ctypes.byref(out_res),
                             )
-                            if bpe_rc != 0:
-                                raise RuntimeError(f"cetris_pq_encode_pages_bpe_mt failed rc={bpe_rc}")
-                            owner = _CetrisBpeBufOwner(bpe_lib, int(out_toks.value), int(out_offs.value))
-                            nd_val = int(out_ndocs.value)
-                            nt_val = int(out_ntoks.value)
-                            off_buf = pa.foreign_buffer(int(out_offs.value), (nd_val + 1) * 8, base=owner)
-                            val_buf = pa.foreign_buffer(int(out_toks.value), nt_val * 4, base=owner)
-                            pa_arr = pa.LargeListArray.from_buffers(
-                                pa.large_list(pa.uint32()),
-                                nd_val,
-                                [None, off_buf],
-                                children=[pa.Array.from_buffers(pa.uint32(), nt_val, [None, val_buf])],
-                            )
-                        else:
-                            ak_out = gt_tok.encode_batch(gt.BytesSource(grp, separator=b"\xff"))
-                            pa_arr = ak.to_arrow(ak_out, extensionarray=False)
-                        to_write: list[pa.LargeListArray] = []
-
-                        if pack_sequences:
-                            if carry is not None and len(carry) > 0:
-                                need = batch_rows - len(carry)
-                                if len(pa_arr) >= need:
-                                    to_write.append(pa.concat_arrays([carry, pa_arr.slice(0, need)]))
-                                    pa_arr = pa_arr.slice(need)
-                                    carry = None
-                                else:
-                                    carry = pa.concat_arrays([carry, pa_arr])
-                                    pa_arr = pa_arr.slice(0, 0)
-                            if gi < len(groups) - 1:
-                                full = (len(pa_arr) // batch_rows) * batch_rows
-                                if full > 0:
-                                    to_write.append(pa_arr.slice(0, full))
-                                rem = len(pa_arr) - full
-                                if rem > 0:
-                                    carry = pa_arr.slice(full)
+                            if rc != 0:
+                                raise RuntimeError(f"cetris_pq_encode_pack_bfd_mt failed rc={rc}")
+                            nb = int(out_res.out_num_bins)
+                            if nb > 0:
+                                nt_out = int(out_res.out_num_tokens)
+                                nd_out = int(out_res.out_num_docs)
+                                owner = _CetrisPackedBufOwner(
+                                    bpe_lib,
+                                    int(out_res.out_values or 0),
+                                    int(out_res.out_offsets or 0),
+                                    int(out_res.out_seq_lengths or 0),
+                                    int(out_res.out_seq_offsets or 0),
+                                )
+                                val_buf = pa.foreign_buffer(int(out_res.out_values), nt_out * 4, base=owner)
+                                off_buf = pa.foreign_buffer(int(out_res.out_offsets), (nb + 1) * 8, base=owner)
+                                slen_buf = pa.foreign_buffer(int(out_res.out_seq_lengths), nd_out * 4, base=owner)
+                                soff_buf = pa.foreign_buffer(int(out_res.out_seq_offsets), (nb + 1) * 4, base=owner)
+                                input_ids_arr = pa.LargeListArray.from_buffers(
+                                    pa.large_list(pa.int32()),
+                                    nb,
+                                    [None, off_buf],
+                                    children=[pa.Array.from_buffers(pa.int32(), nt_out, [None, val_buf])],
+                                )
+                                seq_lens_arr = pa.ListArray.from_buffers(
+                                    pa.list_(pa.int32()),
+                                    nb,
+                                    [None, soff_buf],
+                                    children=[pa.Array.from_buffers(pa.int32(), nd_out, [None, slen_buf])],
+                                )
+                                tbl = pa.Table.from_arrays([input_ids_arr, seq_lens_arr], schema=schema)
+                                write_q.put(tbl)
+                                num_out_rows += nb
+                    finally:
+                        write_q.put(None)
+                        wt.join()
+                        bpe_lib.cetris_pq_carry_free(ctypes.c_void_p(carry_ptr))
+                    if writer_err:
+                        raise writer_err[0]
+                else:
+                    def _pack_and_write(arr_list: list[pa.LargeListArray], is_last: bool = False) -> int:
+                        written = 0
+                        for arr in arr_list:
+                            if len(arr) == 0:
+                                continue
+                            if pack_sequences:
+                                pack_nt = (num_proc if (is_last or n_groups == 1 or num_proc < 8) else 2)
+                                tbl = pack_bfd_arrow_u32_to_i32(
+                                    arr, seq_length=max_length, eos_id=eos_id,
+                                    batch_rows=batch_rows, num_threads=pack_nt,
+                                )
                             else:
+                                pack_nt = (num_proc if (is_last or n_groups == 1 or num_proc < 8) else 2)
+                                tbl = append_eos_arrow_u32_to_i32(arr, eos_id=eos_id, num_threads=pack_nt)
+                            writer.write_table(tbl)
+                            written += tbl.num_rows
+                        return written
+
+                    carry: pa.LargeListArray | None = None
+                    pending_fut = None
+                    with ThreadPoolExecutor(max_workers=1) as w_ex:
+                        for gi, grp in enumerate(groups):
+                            if bpe_info is not None:
+                                out_toks = ctypes.c_void_p(0)
+                                out_offs = ctypes.c_void_p(0)
+                                out_ndocs = ctypes.c_size_t(0)
+                                out_ntoks = ctypes.c_size_t(0)
+                                p0, p1 = grp
+                                bpe_rc = bpe_lib.cetris_pq_encode_pages_bpe_mt(
+                                    ctypes.c_void_p(pq_handle),
+                                    ctypes.c_void_p(bpe_handle),
+                                    p0,
+                                    p1,
+                                    num_proc,
+                                    ctypes.byref(out_toks),
+                                    ctypes.byref(out_offs),
+                                    ctypes.byref(out_ndocs),
+                                    ctypes.byref(out_ntoks),
+                                )
+                                if bpe_rc != 0:
+                                    raise RuntimeError(f"cetris_pq_encode_pages_bpe_mt failed rc={bpe_rc}")
+                                owner = _CetrisBpeBufOwner(bpe_lib, int(out_toks.value), int(out_offs.value))
+                                nd_val = int(out_ndocs.value)
+                                nt_val = int(out_ntoks.value)
+                                off_buf = pa.foreign_buffer(int(out_offs.value), (nd_val + 1) * 8, base=owner)
+                                val_buf = pa.foreign_buffer(int(out_toks.value), nt_val * 4, base=owner)
+                                pa_arr = pa.LargeListArray.from_buffers(
+                                    pa.large_list(pa.uint32()),
+                                    nd_val,
+                                    [None, off_buf],
+                                    children=[pa.Array.from_buffers(pa.uint32(), nt_val, [None, val_buf])],
+                                )
+                            else:
+                                ak_out = gt_tok.encode_batch(gt.BytesSource(grp, separator=b"\xff"))
+                                pa_arr = ak.to_arrow(ak_out, extensionarray=False)
+                            to_write: list[pa.LargeListArray] = []
+
+                            if pack_sequences:
                                 if carry is not None and len(carry) > 0:
-                                    to_write.append(carry)
-                                    carry = None
-                                if len(pa_arr) > 0:
-                                    to_write.append(pa_arr)
-                        else:
-                            to_write.append(pa_arr)
+                                    need = batch_rows - len(carry)
+                                    if len(pa_arr) >= need:
+                                        to_write.append(pa.concat_arrays([carry, pa_arr.slice(0, need)]))
+                                        pa_arr = pa_arr.slice(need)
+                                        carry = None
+                                    else:
+                                        carry = pa.concat_arrays([carry, pa_arr])
+                                        pa_arr = pa_arr.slice(0, 0)
+                                if gi < len(groups) - 1:
+                                    full = (len(pa_arr) // batch_rows) * batch_rows
+                                    if full > 0:
+                                        to_write.append(pa_arr.slice(0, full))
+                                    rem = len(pa_arr) - full
+                                    if rem > 0:
+                                        carry = pa_arr.slice(full)
+                                else:
+                                    if carry is not None and len(carry) > 0:
+                                        to_write.append(carry)
+                                        carry = None
+                                    if len(pa_arr) > 0:
+                                        to_write.append(pa_arr)
+                            else:
+                                to_write.append(pa_arr)
+
+                            if pending_fut is not None:
+                                num_out_rows += pending_fut.result()
+                            pending_fut = w_ex.submit(_pack_and_write, to_write, gi == len(groups) - 1)
 
                         if pending_fut is not None:
                             num_out_rows += pending_fut.result()
-                        pending_fut = w_ex.submit(_pack_and_write, to_write)
-
-                    if pending_fut is not None:
-                        num_out_rows += pending_fut.result()
 
         with open(os.path.join(staged, "dataset_dict.json"), "w") as f:
             json.dump({"splits": ["train"]}, f)

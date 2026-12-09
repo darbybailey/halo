@@ -281,19 +281,27 @@ def tokenize_and_maybe_pack_cetris(
     if out_size < 0 or empty_rows.value > 0:
         return None
 
-    buf = bytearray(out_size)
-    if out_size > 0:
-        dst_ptr = ctypes.addressof((ctypes.c_char * out_size).from_buffer(buf))
-        rc = lib.cetris_scatter_arrow_strings_mt(
-            c_chunks, len(chunks_py), dst_ptr, out_size, 0xFF, num_threads
-        )
-        if rc != 0:
-            return None
-
+    import mmap
     os.environ.setdefault("RAYON_NUM_THREADS", str(num_threads))
     gt_tok = _get_gt_tokenizer(model_dir)
-    ak_out = gt_tok.encode_batch(gt.BytesSource(buf, separator=b"\xff"))
-    del buf
+
+    fd = os.memfd_create("cetris_gt", os.MFD_CLOEXEC)
+    mm = None
+    try:
+        if out_size > 0:
+            os.ftruncate(fd, out_size)
+            mm = mmap.mmap(fd, out_size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+            dst_ptr = ctypes.addressof((ctypes.c_char * out_size).from_buffer(mm))
+            rc = lib.cetris_scatter_arrow_strings_mt(
+                c_chunks, len(chunks_py), dst_ptr, out_size, 0xFF, num_threads
+            )
+            if rc != 0:
+                return None
+        ak_out = gt_tok.encode_files(gt.TextFileSource([f"/proc/self/fd/{fd}"], separator=b"\xff"))
+    finally:
+        if mm is not None:
+            mm.close()
+        os.close(fd)
 
     pa_arr = ak.to_arrow(ak_out, extensionarray=False)
     eos_id = getattr(tokenizer, "eos_token_id", None) if getattr(config, "add_eos_token", True) else None

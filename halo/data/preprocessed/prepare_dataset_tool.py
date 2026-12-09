@@ -429,17 +429,20 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             staged = stage_local_output(destination, args.overwrite)
         else:
             staged = stage_remote_output(output_type, output_key, scratch, args)
-        tokenizer_or_processor = (
-            load_vlm_processor(config)
-            if config.is_vlm
-            else (_try_load_fast_text_tokenizer(config) or load_tokenizer(config))
-        )
         proj_cols = None
         if not config.is_vlm and config.mode == "text" and not config.train_on_completions_only:
             proj_cols = list(dict.fromkeys(
                 c for c in (config.text_field, *(getattr(config, k) for k in TEMPLATE_COLUMN_KNOBS), config.images_field) if c
             ))
-        dataset = load_input_dataset(args, columns=proj_cols)
+        if not config.is_vlm and config.mode == "text":
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=1) as _ex:
+                _ds_fut = _ex.submit(load_input_dataset, args, proj_cols)
+                tokenizer_or_processor = _try_load_fast_text_tokenizer(config) or load_tokenizer(config)
+                dataset = _ds_fut.result()
+        else:
+            tokenizer_or_processor = load_vlm_processor(config) if config.is_vlm else load_tokenizer(config)
+            dataset = load_input_dataset(args, columns=proj_cols)
         require_declared_columns(dataset, config, args.input)
         try:
             bake(dataset, tokenizer_or_processor, config, staged, scratch)

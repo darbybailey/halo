@@ -247,7 +247,7 @@ def _load_bpe_lib() -> ctypes.CDLL:
     if _BPE_LIB is not None:
         return _BPE_LIB
     src = Path(__file__).with_name("cetris_bpe.c")
-    so_path = Path("/tmp") / f"libcetris_bpe_v4_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_bpe_v5_{os.getuid()}.so"
     if not so_path.exists() or so_path.stat().st_mtime < src.stat().st_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
         subprocess.run(
@@ -885,7 +885,7 @@ def run_cetris_direct_text_bake(
         if bpe_info is not None:
             bpe_lib, bpe_handle, _ = bpe_info
             active_idx = [i for i in range(n_chunks) if int(c_chunks[i].len) > 0]
-            n_groups = 4 if len(active_idx) >= 8 else 1
+            n_groups = 6 if len(active_idx) >= 12 else 1
             step = max(1, (len(active_idx) + n_groups - 1) // n_groups)
             groups = [active_idx[i : i + step] for i in range(0, len(active_idx), step)]
         else:
@@ -901,12 +901,14 @@ def run_cetris_direct_text_bake(
                         if len(arr) == 0:
                             continue
                         if pack_sequences:
+                            pack_nt = min(4, max(1, num_proc // 4)) if n_groups > 1 else num_proc
                             tbl = pack_bfd_arrow_u32_to_i32(
                                 arr, seq_length=max_length, eos_id=eos_id,
-                                batch_rows=batch_rows, num_threads=num_proc,
+                                batch_rows=batch_rows, num_threads=pack_nt,
                             )
                         else:
-                            tbl = append_eos_arrow_u32_to_i32(arr, eos_id=eos_id, num_threads=num_proc)
+                            pack_nt = min(4, max(1, num_proc // 4)) if n_groups > 1 else num_proc
+                            tbl = append_eos_arrow_u32_to_i32(arr, eos_id=eos_id, num_threads=pack_nt)
                         writer.write_table(tbl)
                         written += tbl.num_rows
                     return written

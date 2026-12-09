@@ -64,28 +64,6 @@ typedef struct {
     uint32_t pad[9];
 } BpeHeader;
 
-typedef struct {
-    void *map_base;
-    size_t map_size;
-    const uint32_t *byte_to_id;
-    const uint8_t *ucat;
-    const MergeEntry *ht;
-    uint32_t ht_mask;
-    const Direct11Entry *direct_ht;
-    uint32_t direct_mask;
-    const SpecialEntry *specials;
-    uint32_t n_special;
-    uint32_t vocab_size;
-} CetrisBpe;
-
-/* 0=other, 1=L, 2=N, 3=S for ASCII 0..127 */
-static const uint8_t ASCII_CAT[128] = {
-    0,0,0,0,0,0,0,0,0,3,3,3,3,3,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 2,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0,
-    0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1, 1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,
-    0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1, 1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0
-};
-
 #if PCACHE_BITS > 0
 #define PCACHE_SIZE (1u << PCACHE_BITS)
 #define PCACHE_MASK (PCACHE_SIZE - 1u)
@@ -98,6 +76,31 @@ typedef struct {
     uint8_t  n_toks;
     uint8_t  bytes[18];
 } PieceCacheEntry; /* exact 32 bytes */
+
+typedef struct {
+    void *map_base;
+    size_t map_size;
+    const uint32_t *byte_to_id;
+    const uint8_t *ucat;
+    const MergeEntry *ht;
+    uint32_t ht_mask;
+    const Direct11Entry *direct_ht;
+    uint32_t direct_mask;
+    const SpecialEntry *specials;
+    uint32_t n_special;
+    uint32_t vocab_size;
+    PieceCacheEntry **pcaches;
+} CetrisBpe;
+
+/* 0=other, 1=L, 2=N, 3=S for ASCII 0..127 */
+static const uint8_t ASCII_CAT[128] = {
+    0,0,0,0,0,0,0,0,0,3,3,3,3,3,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 2,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0,
+    0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1, 1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,
+    0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1, 1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0
+};
+
+
 
 static inline uint32_t hash_bytes32(const uint8_t *s, size_t n) {
 #if HASH_MODE == 1 && defined(__SSE4_2__)
@@ -329,7 +332,8 @@ CetrisBpe *cetris_bpe_open(const char *path) {
         close(fd);
         return NULL;
     }
-    void *base = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    void *base = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd, 0);
+    if (base != MAP_FAILED) madvise(base, (size_t)st.st_size, MADV_WILLNEED);
     close(fd);
     if (base == MAP_FAILED) return NULL;
 
@@ -359,6 +363,7 @@ CetrisBpe *cetris_bpe_open(const char *path) {
     bpe->specials = (const SpecialEntry *)p;
     bpe->n_special = hdr->n_special;
     bpe->vocab_size = hdr->vocab_size;
+    bpe->pcaches = (PieceCacheEntry **)calloc(32, sizeof(PieceCacheEntry *));
     return bpe;
 }
 
@@ -368,6 +373,10 @@ uint32_t cetris_bpe_vocab_size(const CetrisBpe *bpe) {
 
 void cetris_bpe_close(CetrisBpe *bpe) {
     if (!bpe) return;
+    if (bpe->pcaches) {
+        for (int i = 0; i < 32; i++) free(bpe->pcaches[i]);
+        free(bpe->pcaches);
+    }
     if (bpe->map_base) munmap(bpe->map_base, bpe->map_size);
     free(bpe);
 }
@@ -946,9 +955,21 @@ static void *delim_worker_fn(void *arg) {
     BpeStats st;
     memset(&st, 0, sizeof(st));
     PieceCacheEntry *pcache = NULL;
+    int owns_pcache = 0;
 #if PCACHE_BITS > 0
-    if (posix_memalign((void **)&pcache, 64, PCACHE_SIZE * sizeof(PieceCacheEntry)) == 0) {
-        memset(pcache, 0, PCACHE_SIZE * sizeof(PieceCacheEntry));
+    if (sh->bpe->pcaches && w->tid < 32) {
+        pcache = sh->bpe->pcaches[w->tid];
+        if (!pcache) {
+            if (posix_memalign((void **)&pcache, 64, PCACHE_SIZE * sizeof(PieceCacheEntry)) == 0) {
+                memset(pcache, 0, PCACHE_SIZE * sizeof(PieceCacheEntry));
+                sh->bpe->pcaches[w->tid] = pcache;
+            }
+        }
+    } else {
+        if (posix_memalign((void **)&pcache, 64, PCACHE_SIZE * sizeof(PieceCacheEntry)) == 0) {
+            memset(pcache, 0, PCACHE_SIZE * sizeof(PieceCacheEntry));
+            owns_pcache = 1;
+        }
     }
 #endif
 
@@ -981,7 +1002,7 @@ static void *delim_worker_fn(void *arg) {
             }
         }
     }
-    free(pcache);
+    if (owns_pcache) free(pcache);
 
     pthread_barrier_wait(&sh->barrier);
     if (w->tid == 0) {
@@ -995,6 +1016,9 @@ static void *delim_worker_fn(void *arg) {
         sh->total_tokens = tot_toks;
         sh->total_docs = tot_docs;
         sh->all_toks = (uint32_t *)malloc((tot_toks ? tot_toks : 1) * sizeof(uint32_t));
+#ifdef MADV_HUGEPAGE
+        if (sh->all_toks && tot_toks >= 524288) madvise(sh->all_toks, tot_toks * sizeof(uint32_t), MADV_HUGEPAGE);
+#endif
         sh->all_offs = (int64_t *)malloc((tot_docs + 1) * sizeof(int64_t));
         sh->all_offs[0] = 0;
     }

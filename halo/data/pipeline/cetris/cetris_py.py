@@ -239,17 +239,7 @@ def pack_bfd_arrow_u32_to_i32(
 
 
 _BPE_LIB: ctypes.CDLL | None = None
-_QWEN3_PRETOK_REGEX = "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+""
-    r"|[^
-\p{L}\p{N}]?\p{L}+"
-    r"|\p{N}"
-    r"| ?[^\s\p{L}\p{N}]+[
-]*"
-    r"|\s*[
-]+"
-    r"|\s+(?!\S)"
-    r"|\s+"
-)
+_QWEN3_PRETOK_REGEX = "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
 
 
 def _load_bpe_lib() -> ctypes.CDLL:

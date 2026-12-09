@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 _KNOWN_PACKABLE_MODEL_TYPES = frozenset({
-    "qwen3", "qwen2", "llama", "llama4", "gpt_oss", "mistral", "mistral3", "gemma3", "gemma4", "inkling2",
+    "qwen3", "qwen2", "llama", "llama4", "gpt_oss", "mistral", "mistral3", "gemma3", "gemma4", "gemma4_text", "inkling2", "nemotron_h", "muse_glimmer", "muse_spark",
 })
 
 
@@ -180,7 +180,28 @@ def try_run_fast_cli(argv: list[str]) -> bool:
     if pack and cfg_json.get("model_type") not in _KNOWN_PACKABLE_MODEL_TYPES:
         return False
 
-    # Set Rayon threads BEFORE importing gigatoken
+    # Import cetris_py directly BEFORE awkward/gigatoken so the fused C engine skips dead startup imports
+    cetris_dir = Path(__file__).resolve().parent
+    if str(cetris_dir) not in sys.path:
+        sys.path.insert(0, str(cetris_dir))
+    import cetris_py  # type: ignore
+
+    if cetris_py.run_cetris_direct_text_bake(
+        inp_s,
+        dest,
+        model_s,
+        model_dir,
+        text_field=text_field,
+        max_length=max_length,
+        pack_sequences=pack,
+        packing_strategy=packing_strategy,
+        append_eos=append_eos,
+        num_proc=num_proc,
+        overwrite=overwrite,
+    ):
+        return True
+
+    # Fallback path only: set Rayon threads BEFORE importing gigatoken
     os.environ.setdefault("RAYON_NUM_THREADS", str(num_proc))
 
     try:
@@ -190,12 +211,6 @@ def try_run_fast_cli(argv: list[str]) -> bool:
         import pyarrow as pa
     except Exception:
         return False
-
-    # Import cetris_py directly by file path so we don't trigger halo/__init__.py
-    cetris_dir = Path(__file__).resolve().parent
-    if str(cetris_dir) not in sys.path:
-        sys.path.insert(0, str(cetris_dir))
-    import cetris_py  # type: ignore
 
     # Overlapped startup: 16-thread Snappy Parquet decode || gt.Tokenizer init
     with ThreadPoolExecutor(max_workers=1) as ex:

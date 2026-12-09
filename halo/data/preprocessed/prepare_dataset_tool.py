@@ -112,7 +112,7 @@ def load_vlm_processor(config: PreprocessingConfig):
 
 
 _KNOWN_PACKABLE_MODEL_TYPES = frozenset({
-    "qwen3", "qwen2", "llama", "llama4", "gpt_oss", "mistral", "mistral3", "gemma3", "gemma4", "inkling2",
+    "qwen3", "qwen2", "llama", "llama4", "gpt_oss", "mistral", "mistral3", "gemma3", "gemma4", "gemma4_text", "inkling2", "nemotron_h", "muse_glimmer", "muse_spark",
 })
 
 
@@ -178,19 +178,19 @@ def _try_load_fast_text_tokenizer(config: PreprocessingConfig):
         from halo.data.pipeline.cetris.cetris_py import _get_gt_tokenizer
         gt_tok = _get_gt_tokenizer(model_dir)
         eos_id = None
-        cfg_path = os.path.join(model_dir, "config.json")
-        if os.path.exists(cfg_path):
-            raw_eos = json.loads(open(cfg_path).read()).get("eos_token_id")
-            eos_id = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
+        tc_path = os.path.join(model_dir, "tokenizer_config.json")
+        if os.path.exists(tc_path):
+            tc = json.loads(open(tc_path).read())
+            eos_tok = tc.get("eos_token")
+            if isinstance(eos_tok, dict):
+                eos_tok = eos_tok.get("content")
+            if isinstance(eos_tok, str):
+                eos_id = gt_tok.vocab().get(eos_tok)
         if eos_id is None:
-            tc_path = os.path.join(model_dir, "tokenizer_config.json")
-            if os.path.exists(tc_path):
-                tc = json.loads(open(tc_path).read())
-                eos_tok = tc.get("eos_token")
-                if isinstance(eos_tok, dict):
-                    eos_tok = eos_tok.get("content")
-                if isinstance(eos_tok, str):
-                    eos_id = gt_tok.vocab().get(eos_tok)
+            cfg_path = os.path.join(model_dir, "config.json")
+            if os.path.exists(cfg_path):
+                raw_eos = json.loads(open(cfg_path).read()).get("eos_token_id")
+                eos_id = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
         return _FastTextTokenizer(model_dir, int(eos_id) if eos_id is not None else None, int(gt_tok.vocab_size))
     except Exception:
         return None

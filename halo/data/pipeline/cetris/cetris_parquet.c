@@ -1306,3 +1306,374 @@ void cetris_copy_and_free_chunks_mt(
         chunks[i].len = 0;
     }
 }
+
+/* === CETRIS_FUSED_PARQUET_BPE === */
+#ifdef CETRIS_FUSED_BPE
+typedef struct CetrisBpe CetrisBpe;
+typedef struct {
+    void *pcache;
+    void *gs;
+    int owns_pcache;
+    int owns_gs;
+} CetrisBpeThreadCtx;
+
+extern void cetris_bpe_thread_ctx_init(const CetrisBpe *bpe, int tid, CetrisBpeThreadCtx *ctx);
+extern void cetris_bpe_thread_ctx_fini(CetrisBpeThreadCtx *ctx);
+extern void cetris_bpe_encode_doc_ctx(const CetrisBpe *bpe, const uint8_t *s, size_t len,
+                                      CetrisBpeThreadCtx *ctx,
+                                      uint32_t **out_data, size_t *out_len, size_t *out_cap);
+
+typedef struct {
+    const uint8_t *file_base;
+    size_t         file_size;
+    PageDesc      *pages;
+    int32_t       *page_row_limit;
+    int32_t        num_pages;
+    uint8_t       *dict_buf;
+    StrSlice      *dict_slices;
+    int32_t        dict_len;
+} CetrisPqHandle;
+
+CetrisPqHandle *cetris_pq_open(
+    const char *parquet_path,
+    int64_t col_start_offset,
+    int64_t col_total_compressed,
+    int64_t expected_rows
+) {
+    if (!parquet_path) return NULL;
+    int fd = open(parquet_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0) { close(fd); return NULL; }
+    size_t file_size = (size_t)st.st_size;
+    const uint8_t *file_base = (const uint8_t *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (file_base == MAP_FAILED) return NULL;
+    madvise((void *)file_base, file_size, MADV_WILLNEED);
+
+    size_t cur = (size_t)col_start_offset;
+    size_t col_end = (size_t)(col_start_offset + col_total_compressed);
+    if (col_end > file_size) { munmap((void *)file_base, file_size); return NULL; }
+
+    int32_t cap_pages = 1024;
+    PageDesc *pages = (PageDesc *)malloc((size_t)cap_pages * sizeof(PageDesc));
+    int32_t *limits = (int32_t *)malloc((size_t)cap_pages * sizeof(int32_t));
+    int32_t num_pages = 0;
+    PageDesc dict_desc;
+    int has_dict = 0;
+    int64_t total_rows = 0;
+
+    while (cur < col_end && total_rows < expected_rows) {
+        PageDesc pd;
+        if (parse_page_header(file_base, file_size, cur, &pd) != 0) {
+            free(pages); free(limits); munmap((void *)file_base, file_size); return NULL;
+        }
+        cur = pd.data_offset + (size_t)pd.comp_size;
+        if (pd.page_type == 2) {
+            dict_desc = pd;
+            has_dict = 1;
+        } else if (pd.page_type == 0 || pd.page_type == 3) {
+            if (num_pages == cap_pages) {
+                cap_pages *= 2;
+                pages = (PageDesc *)realloc(pages, (size_t)cap_pages * sizeof(PageDesc));
+                limits = (int32_t *)realloc(limits, (size_t)cap_pages * sizeof(int32_t));
+            }
+            int64_t rem = expected_rows - total_rows;
+            int32_t take = (pd.num_values > rem) ? (int32_t)rem : pd.num_values;
+            pages[num_pages] = pd;
+            limits[num_pages] = take;
+            num_pages++;
+            total_rows += take;
+        }
+    }
+
+    uint8_t *dict_buf = NULL;
+    StrSlice *dict_slices = NULL;
+    int32_t dict_len = 0;
+    if (has_dict) {
+        dict_buf = (uint8_t *)malloc((size_t)dict_desc.uncomp_size + 16);
+        size_t d_ulen = 0;
+        if (!dict_buf || snappy_decompress(file_base + dict_desc.data_offset, (size_t)dict_desc.comp_size,
+                                           dict_buf, (size_t)dict_desc.uncomp_size, &d_ulen) != 0) {
+            free(dict_buf); free(pages); free(limits); munmap((void *)file_base, file_size); return NULL;
+        }
+        dict_len = dict_desc.num_values;
+        dict_slices = (StrSlice *)malloc((size_t)(dict_len > 0 ? dict_len : 1) * sizeof(StrSlice));
+        size_t dc = 0;
+        for (int32_t i = 0; i < dict_len; i++) {
+            if (dc + 4 > d_ulen) {
+                free(dict_slices); free(dict_buf); free(pages); free(limits);
+                munmap((void *)file_base, file_size); return NULL;
+            }
+            uint32_t sl;
+            memcpy(&sl, dict_buf + dc, 4);
+            dc += 4;
+            if (dc + sl > d_ulen) {
+                free(dict_slices); free(dict_buf); free(pages); free(limits);
+                munmap((void *)file_base, file_size); return NULL;
+            }
+            dict_slices[i].ptr = dict_buf + dc;
+            dict_slices[i].len = sl;
+            dc += sl;
+        }
+    }
+
+    CetrisPqHandle *h = (CetrisPqHandle *)calloc(1, sizeof(CetrisPqHandle));
+    h->file_base = file_base;
+    h->file_size = file_size;
+    h->pages = pages;
+    h->page_row_limit = limits;
+    h->num_pages = num_pages;
+    h->dict_buf = dict_buf;
+    h->dict_slices = dict_slices;
+    h->dict_len = dict_len;
+    return h;
+}
+
+int32_t cetris_pq_num_pages(const CetrisPqHandle *h) {
+    return h ? h->num_pages : 0;
+}
+
+void cetris_pq_close(CetrisPqHandle *h) {
+    if (!h) return;
+    free(h->dict_slices);
+    free(h->dict_buf);
+    free(h->page_row_limit);
+    free(h->pages);
+    if (h->file_base) munmap((void *)h->file_base, h->file_size);
+    free(h);
+}
+
+typedef struct {
+    uint32_t *toks;
+    size_t    n_toks;
+    size_t    cap_toks;
+    int64_t  *row_lens;
+    size_t    n_rows;
+    size_t    tok_base;
+    size_t    doc_base;
+} FusedPageOut;
+
+typedef struct {
+    const CetrisPqHandle *pq;
+    const CetrisBpe      *bpe;
+    int32_t               p0;
+    int32_t               p1;
+    int                   nt;
+    int32_t               next_page;
+    int                   error;
+    FusedPageOut         *pouts;
+    pthread_barrier_t     barrier;
+    uint32_t             *all_toks;
+    int64_t              *all_offs;
+    size_t                total_docs;
+    size_t                total_tokens;
+} FusedGroupShared;
+
+typedef struct {
+    int               tid;
+    FusedGroupShared *sh;
+} FusedWorkerArg;
+
+static void *fused_pq_bpe_worker(void *arg) {
+    FusedWorkerArg *wa = (FusedWorkerArg *)arg;
+    FusedGroupShared *sh = wa->sh;
+    const CetrisPqHandle *pq = sh->pq;
+    const CetrisBpe *bpe = sh->bpe;
+
+    size_t scratch_cap = 2ULL << 20;
+    uint8_t *scratch = (uint8_t *)malloc(scratch_cap);
+    uint32_t *dict_idxs = NULL;
+    int32_t dict_idxs_cap = 0;
+
+    CetrisBpeThreadCtx ctx;
+    cetris_bpe_thread_ctx_init(bpe, wa->tid, &ctx);
+
+    for (;;) {
+        int32_t p = __atomic_fetch_add(&sh->next_page, 1, __ATOMIC_RELAXED);
+        if (p >= sh->p1) break;
+        if (__atomic_load_n(&sh->error, __ATOMIC_RELAXED) != 0) break;
+
+        const PageDesc *pd = &pq->pages[p];
+        int32_t take = pq->page_row_limit[p];
+        if ((size_t)pd->uncomp_size > scratch_cap) {
+            scratch_cap = (size_t)pd->uncomp_size;
+            scratch = (uint8_t *)realloc(scratch, scratch_cap);
+        }
+
+        size_t ulen = 0;
+        const uint8_t *src = pq->file_base + pd->data_offset;
+        const uint8_t *payload = NULL;
+        size_t plen = 0;
+
+        if (pd->page_type == 0) {
+            if (snappy_decompress(src, (size_t)pd->comp_size, scratch, (size_t)pd->uncomp_size, &ulen) != 0 || ulen < 4) {
+                __atomic_store_n(&sh->error, -61, __ATOMIC_RELAXED);
+                break;
+            }
+            uint32_t dlen;
+            memcpy(&dlen, scratch, 4);
+            if (4 + (size_t)dlen > ulen) { __atomic_store_n(&sh->error, -62, __ATOMIC_RELAXED); break; }
+            payload = scratch + 4 + dlen;
+            plen = ulen - 4 - dlen;
+        } else if (pd->page_type == 3) {
+            size_t lvl_bytes = (size_t)pd->def_len_v2 + (size_t)pd->rep_len_v2;
+            size_t comp_val_len = (size_t)pd->comp_size - lvl_bytes;
+            size_t uncomp_val_len = (size_t)pd->uncomp_size - lvl_bytes;
+            if (pd->is_comp_v2) {
+                if (snappy_decompress(src + lvl_bytes, comp_val_len, scratch, uncomp_val_len, &ulen) != 0) {
+                    __atomic_store_n(&sh->error, -63, __ATOMIC_RELAXED);
+                    break;
+                }
+            } else {
+                memcpy(scratch, src + lvl_bytes, uncomp_val_len);
+                ulen = uncomp_val_len;
+            }
+            payload = scratch;
+            plen = ulen;
+        } else {
+            __atomic_store_n(&sh->error, -64, __ATOMIC_RELAXED);
+            break;
+        }
+
+        FusedPageOut *po = &sh->pouts[p - sh->p0];
+        po->cap_toks = (plen / 3) + 1024;
+        po->toks = (uint32_t *)malloc(po->cap_toks * sizeof(uint32_t));
+        po->n_toks = 0;
+        po->row_lens = (int64_t *)malloc((size_t)(take > 0 ? take : 1) * sizeof(int64_t));
+        po->n_rows = (size_t)take;
+
+        if (pd->encoding == 0) {
+            size_t cur = 0;
+            for (int32_t i = 0; i < take; i++) {
+                if (cur + 4 > plen) { __atomic_store_n(&sh->error, -65, __ATOMIC_RELAXED); break; }
+                uint32_t slen;
+                memcpy(&slen, payload + cur, 4);
+                cur += 4;
+                if (slen == 0 || cur + slen > plen) { __atomic_store_n(&sh->error, -66, __ATOMIC_RELAXED); break; }
+                size_t before = po->n_toks;
+                cetris_bpe_encode_doc_ctx(bpe, payload + cur, slen, &ctx, &po->toks, &po->n_toks, &po->cap_toks);
+                po->row_lens[i] = (int64_t)(po->n_toks - before);
+                cur += slen;
+            }
+        } else if (pd->encoding == 2 || pd->encoding == 8) {
+            if (pd->num_values > dict_idxs_cap) {
+                dict_idxs_cap = pd->num_values;
+                dict_idxs = (uint32_t *)realloc(dict_idxs, (size_t)dict_idxs_cap * sizeof(uint32_t));
+            }
+            if (decode_rle_dict_indices(payload, plen, pd->num_values, dict_idxs) != 0) {
+                __atomic_store_n(&sh->error, -67, __ATOMIC_RELAXED);
+                break;
+            }
+            for (int32_t i = 0; i < take; i++) {
+                uint32_t di = dict_idxs[i];
+                if ((int32_t)di >= pq->dict_len || pq->dict_slices[di].len == 0) {
+                    __atomic_store_n(&sh->error, -68, __ATOMIC_RELAXED);
+                    break;
+                }
+                StrSlice sl = pq->dict_slices[di];
+                size_t before = po->n_toks;
+                cetris_bpe_encode_doc_ctx(bpe, sl.ptr, sl.len, &ctx, &po->toks, &po->n_toks, &po->cap_toks);
+                po->row_lens[i] = (int64_t)(po->n_toks - before);
+            }
+        } else {
+            __atomic_store_n(&sh->error, -69, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+
+    cetris_bpe_thread_ctx_fini(&ctx);
+    free(dict_idxs);
+    free(scratch);
+
+    pthread_barrier_wait(&sh->barrier);
+    int32_t np = sh->p1 - sh->p0;
+    if (wa->tid == 0 && sh->error == 0) {
+        size_t tot_toks = 0, tot_docs = 0;
+        for (int32_t i = 0; i < np; i++) {
+            sh->pouts[i].tok_base = tot_toks;
+            sh->pouts[i].doc_base = tot_docs;
+            tot_toks += sh->pouts[i].n_toks;
+            tot_docs += sh->pouts[i].n_rows;
+        }
+        sh->total_tokens = tot_toks;
+        sh->total_docs = tot_docs;
+        sh->all_toks = (uint32_t *)malloc((tot_toks ? tot_toks : 1) * sizeof(uint32_t));
+#ifdef MADV_HUGEPAGE
+        if (sh->all_toks && tot_toks >= 524288) madvise(sh->all_toks, tot_toks * sizeof(uint32_t), MADV_HUGEPAGE);
+#endif
+        sh->all_offs = (int64_t *)malloc((tot_docs + 1) * sizeof(int64_t));
+        sh->all_offs[0] = 0;
+    }
+    pthread_barrier_wait(&sh->barrier);
+
+    for (int32_t i = wa->tid; i < np; i += sh->nt) {
+        FusedPageOut *po = &sh->pouts[i];
+        if (sh->error == 0 && po->n_toks > 0) {
+            memcpy(sh->all_toks + po->tok_base, po->toks, po->n_toks * sizeof(uint32_t));
+        }
+        if (sh->error == 0 && po->row_lens) {
+            size_t cur_tok = po->tok_base;
+            for (size_t r = 0; r < po->n_rows; r++) {
+                cur_tok += (size_t)po->row_lens[r];
+                sh->all_offs[po->doc_base + r + 1] = (int64_t)cur_tok;
+            }
+        }
+        free(po->toks);
+        free(po->row_lens);
+    }
+    return NULL;
+}
+
+int cetris_pq_encode_pages_bpe_mt(
+    const CetrisPqHandle *pq,
+    const CetrisBpe *bpe,
+    int32_t page_start,
+    int32_t page_end,
+    int num_threads,
+    uint32_t **out_tokens_ptr,
+    int64_t **out_offsets_ptr,
+    size_t *out_n_docs,
+    size_t *out_total_tokens
+) {
+    if (!pq || !bpe || page_start < 0 || page_end > pq->num_pages || page_start >= page_end) return -1;
+    int32_t np = page_end - page_start;
+    int nt = num_threads < 1 ? 1 : (num_threads > 32 ? 32 : num_threads);
+    if (nt > np) nt = np;
+
+    FusedPageOut *pouts = (FusedPageOut *)calloc((size_t)np, sizeof(FusedPageOut));
+    FusedGroupShared sh;
+    memset(&sh, 0, sizeof(sh));
+    sh.pq = pq;
+    sh.bpe = bpe;
+    sh.p0 = page_start;
+    sh.p1 = page_end;
+    sh.nt = nt;
+    sh.next_page = page_start;
+    sh.pouts = pouts;
+    pthread_barrier_init(&sh.barrier, NULL, (unsigned)nt);
+
+    pthread_t threads[32];
+    FusedWorkerArg args[32];
+    for (int t = 0; t < nt; t++) {
+        args[t].tid = t;
+        args[t].sh = &sh;
+    }
+    for (int t = 1; t < nt; t++) pthread_create(&threads[t], NULL, fused_pq_bpe_worker, &args[t]);
+    fused_pq_bpe_worker(&args[0]);
+    for (int t = 1; t < nt; t++) pthread_join(threads[t], NULL);
+    pthread_barrier_destroy(&sh.barrier);
+    free(pouts);
+
+    if (sh.error != 0) {
+        free(sh.all_toks);
+        free(sh.all_offs);
+        return sh.error;
+    }
+    *out_tokens_ptr = sh.all_toks;
+    *out_offsets_ptr = sh.all_offs;
+    *out_n_docs = sh.total_docs;
+    *out_total_tokens = sh.total_tokens;
+    return 0;
+}
+#endif

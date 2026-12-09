@@ -226,12 +226,16 @@ def pack_bfd_arrow_u32_to_i32(
 _PQ_LIB: ctypes.CDLL | None = None
 
 
+class _CetrisByteChunk(ctypes.Structure):
+    _fields_ = [("ptr", ctypes.c_void_p), ("len", ctypes.c_int64)]
+
+
 def _load_pq_lib() -> ctypes.CDLL:
     global _PQ_LIB
     if _PQ_LIB is not None:
         return _PQ_LIB
     src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path(tempfile.gettempdir()) / f"libcetris_pq_{os.getuid()}.so"
+    so_path = Path(tempfile.gettempdir()) / f"libcetris_pq_v2_{os.getuid()}.so"
     if not so_path.exists() or so_path.stat().st_mtime < src.stat().st_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
         subprocess.run(
@@ -240,11 +244,13 @@ def _load_pq_lib() -> ctypes.CDLL:
         )
         os.replace(tmp_so, so_path)
     lib = ctypes.CDLL(str(so_path))
-    lib.cetris_decode_parquet_snappy_to_fd.argtypes = [
+    lib.cetris_decode_parquet_snappy_chunks.argtypes = [
         ctypes.c_char_p, ctypes.c_int64, ctypes.c_int64, ctypes.c_int64,
-        ctypes.c_int, ctypes.c_uint8, ctypes.c_int32, ctypes.POINTER(ctypes.c_int64),
+        ctypes.c_uint8, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(_CetrisByteChunk),
     ]
-    lib.cetris_decode_parquet_snappy_to_fd.restype = ctypes.c_int
+    lib.cetris_decode_parquet_snappy_chunks.restype = ctypes.c_int
+    lib.cetris_free_chunks.argtypes = [ctypes.POINTER(_CetrisByteChunk), ctypes.c_int32]
+    lib.cetris_free_chunks.restype = None
     _PQ_LIB = lib
     return lib
 
@@ -285,8 +291,7 @@ class PreDecodedParquetDataset:
 
 
 def try_decode_parquet_cetris(parquet_path: str, text_field: str = "text", num_threads: int = 16) -> PreDecodedParquetDataset | None:
-    """16-thread C Snappy Parquet decode -> 32 BytesSource chunks."""
-    import mmap
+    """Single-pass 16-thread C Snappy Parquet decode -> 32 BytesSource chunks (zero arena/memfd)."""
     import pyarrow.parquet as pq
     try:
         pf = pq.ParquetFile(parquet_path)
@@ -302,29 +307,25 @@ def try_decode_parquet_cetris(parquet_path: str, text_field: str = "text", num_t
             return None
         start_off = col.dictionary_page_offset if col.has_dictionary_page else col.data_page_offset
         lib = _load_pq_lib()
-        fd = os.memfd_create("cetris_pq", os.MFD_CLOEXEC)
-        mm = None
+        n_chunks = max(16, num_threads * 2)
+        c_chunks = (_CetrisByteChunk * n_chunks)()
+        rc = lib.cetris_decode_parquet_snappy_chunks(
+            parquet_path.encode("utf-8"),
+            int(start_off),
+            int(col.total_compressed_size),
+            int(rg.num_rows),
+            0xFF,
+            n_chunks,
+            num_threads,
+            c_chunks,
+        )
+        if rc != 0:
+            return None
         try:
-            out_sz = ctypes.c_int64(0)
-            rc = lib.cetris_decode_parquet_snappy_to_fd(
-                parquet_path.encode("utf-8"),
-                int(start_off),
-                int(col.total_compressed_size),
-                int(rg.num_rows),
-                fd,
-                0xFF,
-                num_threads,
-                ctypes.byref(out_sz),
-            )
-            if rc != 0 or out_sz.value <= 0:
-                return None
-            mm = mmap.mmap(fd, out_sz.value, mmap.MAP_SHARED, mmap.PROT_READ)
-            chunks = _split_delimited_mmap(mm, out_sz.value, n_chunks=max(16, num_threads * 2))
-            return PreDecodedParquetDataset(chunks, int(rg.num_rows), col_names, text_field)
+            chunks = [ctypes.string_at(c_chunks[i].ptr, c_chunks[i].len) for i in range(n_chunks) if c_chunks[i].len > 0]
         finally:
-            if mm is not None:
-                mm.close()
-            os.close(fd)
+            lib.cetris_free_chunks(c_chunks, n_chunks)
+        return PreDecodedParquetDataset(chunks, int(rg.num_rows), col_names, text_field)
     except Exception:
         return None
 

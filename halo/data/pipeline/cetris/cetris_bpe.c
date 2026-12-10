@@ -1,3 +1,6 @@
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stddef.h>
@@ -146,6 +149,8 @@ typedef struct CetrisBpe {
     uint32_t n_sp_triggers;
     uint8_t  sp_triggers[8];
     uint8_t  sp_first_bitmap[256];
+    uint8_t  sp_lo_lut[16];
+    uint8_t  sp_hi_lut[16];
     uint32_t vocab_size;
     uint32_t pretok_mode;
     uint32_t ignore_merges;
@@ -661,6 +666,17 @@ CetrisBpe *cetris_bpe_open(const char *path) {
     for (uint32_t i = 0; i < bpe->n_special; i++) {
         bpe->sp_first_bitmap[(uint8_t)bpe->specials[i].text[0]] = 1;
     }
+    memset(bpe->sp_lo_lut, 0, 16);
+    memset(bpe->sp_hi_lut, 0, 16);
+    uint32_t sp_uniq = 0;
+    for (uint32_t b = 0; b < 256; b++) {
+        if (bpe->sp_first_bitmap[b]) {
+            uint8_t bit = (uint8_t)(1u << (sp_uniq & 7u));
+            bpe->sp_lo_lut[b & 0x0Fu] |= bit;
+            bpe->sp_hi_lut[b >> 4]    |= bit;
+            sp_uniq++;
+        }
+    }
     bpe->vocab_size = hdr->vocab_size;
     bpe->pretok_mode = hdr->pretok_mode;
     bpe->ignore_merges = hdr->ignore_merges;
@@ -933,6 +949,29 @@ static inline void encode_piece(const CetrisBpe *bpe, const uint8_t *s, size_t n
 
 /* ==================== 8-Byte SWAR Forward-Seeking Scanners ==================== */
 static inline size_t scan_swar_ascii_alpha(const uint8_t *s, size_t pos, size_t len) {
+    if (pos + 8 <= len) {
+        uint64_t w;
+        memcpy(&w, s + pos, 8);
+        uint64_t wl = (w & 0x7F7F7F7F7F7F7F7FULL) | 0x2020202020202020ULL;
+        uint64_t not_alpha = (~(wl + 0x1F1F1F1F1F1F1F1FULL) | (wl + 0x0505050505050505ULL) | w) & 0x8080808080808080ULL;
+        if (not_alpha) return pos + (size_t)(__builtin_ctzll(not_alpha) >> 3);
+        pos += 8;
+    }
+#ifdef __AVX2__
+    if (pos + 32 <= len) {
+        const __m256i v_20 = _mm256_set1_epi8(0x20);
+        const __m256i v_31 = _mm256_set1_epi8(31);
+        const __m256i v_lim = _mm256_set1_epi8((char)-103);
+        while (pos + 32 <= len) {
+            __m256i v = _mm256_loadu_si256((const __m256i *)(s + pos));
+            __m256i cl = _mm256_or_si256(v, v_20);
+            __m256i bad = _mm256_cmpgt_epi8(_mm256_add_epi8(cl, v_31), v_lim);
+            uint32_t mask = (uint32_t)_mm256_movemask_epi8(bad);
+            if (mask) return pos + (size_t)__builtin_ctz(mask);
+            pos += 32;
+        }
+    }
+#endif
     while (pos + 8 <= len) {
         uint64_t w;
         memcpy(&w, s + pos, 8);
@@ -1563,6 +1602,11 @@ static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
      *  - '\n': 0 merges cross non-\n -> \n*
      *  - ' ' : only ('>', '▁</') crosses non-▁ -> ▁*
      */
+#ifdef __AVX2__
+    const __m256i v_sp = _mm256_set1_epi8(' ');
+    const __m256i v_nl = _mm256_set1_epi8('\n');
+    const __m256i v_tb = _mm256_set1_epi8('\t');
+#endif
     size_t pos = 0;
     while (pos < len) {
         if (__builtin_expect(s[pos] == '\t', 0)) {
@@ -1574,6 +1618,21 @@ static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
         }
         size_t p_end = pos + 1;
         while (p_end < len) {
+#ifdef __AVX2__
+            while (p_end + 32 <= len) {
+                __m256i v = _mm256_loadu_si256((const __m256i *)(s + p_end));
+                __m256i eq = _mm256_or_si256(
+                    _mm256_or_si256(_mm256_cmpeq_epi8(v, v_sp), _mm256_cmpeq_epi8(v, v_nl)),
+                    _mm256_cmpeq_epi8(v, v_tb)
+                );
+                uint32_t mask = (uint32_t)_mm256_movemask_epi8(eq);
+                if (mask) {
+                    p_end += (size_t)__builtin_ctz(mask);
+                    goto gemma_bar_hit;
+                }
+                p_end += 32;
+            }
+#endif
             while (p_end + 8 <= len) {
                 uint64_t w;
                 memcpy(&w, s + p_end, 8);
@@ -1584,6 +1643,7 @@ static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
                 }
                 p_end += 8;
             }
+        gemma_bar_hit:
             if (p_end >= len) break;
             uint8_t c = s[p_end];
             if (c == ' ') {
@@ -1664,6 +1724,28 @@ static void encode_doc(const CetrisBpe *bpe, const uint8_t *s, size_t len,
     size_t pos = 0, seg_start = 0;
     if (bpe->n_sp_triggers == 1) {
         uint8_t trig = bpe->sp_triggers[0];
+#ifdef __AVX2__
+        const __m256i v_trig = _mm256_set1_epi8((char)trig);
+        while (pos + 32 <= len) {
+            __m256i v = _mm256_loadu_si256((const __m256i *)(s + pos));
+            uint32_t mask = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, v_trig));
+            while (mask) {
+                uint32_t off = (uint32_t)__builtin_ctz(mask);
+                size_t hit_pos = pos + off;
+                uint32_t sid, slen;
+                if (match_special_at(bpe, s, hit_pos, len, &sid, &slen)) {
+                    if (hit_pos > seg_start) encode_segment(bpe, s + seg_start, hit_pos - seg_start, out, pcache, gpcache, gs, st);
+                    vec_push(out, sid);
+                    pos = hit_pos + slen;
+                    seg_start = pos;
+                    goto next_sp1_avx;
+                }
+                mask &= mask - 1u;
+            }
+            pos += 32;
+        next_sp1_avx:;
+        }
+#endif
         while (pos < len) {
             const uint8_t *hit = (const uint8_t *)memchr(s + pos, trig, len - pos);
             if (!hit) break;
@@ -1678,28 +1760,37 @@ static void encode_doc(const CetrisBpe *bpe, const uint8_t *s, size_t len,
             }
             pos++;
         }
-    } else if (bpe->n_sp_triggers == 2) {
-        uint8_t t0 = bpe->sp_triggers[0], t1 = bpe->sp_triggers[1];
-        const uint8_t *p0 = (const uint8_t *)memchr(s, t0, len);
-        const uint8_t *p1 = (const uint8_t *)memchr(s, t1, len);
-        while (p0 || p1) {
-            const uint8_t *hit = (!p1 || (p0 && p0 < p1)) ? p0 : p1;
-            pos = (size_t)(hit - s);
-            uint32_t sid, slen;
-            if (match_special_at(bpe, s, pos, len, &sid, &slen)) {
-                if (pos > seg_start) encode_segment(bpe, s + seg_start, pos - seg_start, out, pcache, gpcache, gs, st);
-                vec_push(out, sid);
-                pos += slen;
-                seg_start = pos;
-                if (p0 && (size_t)(p0 - s) < pos) p0 = (pos < len) ? (const uint8_t *)memchr(s + pos, t0, len - pos) : NULL;
-                if (p1 && (size_t)(p1 - s) < pos) p1 = (pos < len) ? (const uint8_t *)memchr(s + pos, t1, len - pos) : NULL;
-                continue;
-            }
-            size_t nxt = pos + 1;
-            if (hit == p0) p0 = (nxt < len) ? (const uint8_t *)memchr(s + nxt, t0, len - nxt) : NULL;
-            else p1 = (nxt < len) ? (const uint8_t *)memchr(s + nxt, t1, len - nxt) : NULL;
-        }
     } else {
+#ifdef __AVX2__
+        const __m256i v_lo_lut = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)bpe->sp_lo_lut));
+        const __m256i v_hi_lut = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)bpe->sp_hi_lut));
+        const __m256i v_0f = _mm256_set1_epi8(0x0F);
+        const __m256i v_zero = _mm256_setzero_si256();
+        while (pos + 32 <= len) {
+            __m256i v = _mm256_loadu_si256((const __m256i *)(s + pos));
+            __m256i lo = _mm256_shuffle_epi8(v_lo_lut, _mm256_and_si256(v, v_0f));
+            __m256i hi = _mm256_shuffle_epi8(v_hi_lut, _mm256_and_si256(_mm256_srli_epi16(v, 4), v_0f));
+            __m256i eq0 = _mm256_cmpeq_epi8(_mm256_and_si256(lo, hi), v_zero);
+            uint32_t mask = ~(uint32_t)_mm256_movemask_epi8(eq0);
+            while (mask) {
+                uint32_t off = (uint32_t)__builtin_ctz(mask);
+                size_t hit_pos = pos + off;
+                if (bpe->sp_first_bitmap[s[hit_pos]]) {
+                    uint32_t sid, slen;
+                    if (match_special_at(bpe, s, hit_pos, len, &sid, &slen)) {
+                        if (hit_pos > seg_start) encode_segment(bpe, s + seg_start, hit_pos - seg_start, out, pcache, gpcache, gs, st);
+                        vec_push(out, sid);
+                        pos = hit_pos + slen;
+                        seg_start = pos;
+                        goto next_spm_avx;
+                    }
+                }
+                mask &= mask - 1u;
+            }
+            pos += 32;
+        next_spm_avx:;
+        }
+#endif
         while (pos < len) {
             if (__builtin_expect(bpe->sp_first_bitmap[s[pos]], 0)) {
                 uint32_t sid, slen;

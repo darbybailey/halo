@@ -678,9 +678,8 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
             finally:
                 if _bg_lib_thread.is_alive():
                     _bg_lib_thread.join()
-        if lib is None:
-            lib = _load_bpe_lib()
         else:
+            lib = _load_bpe_lib()
             meta_obj = json.loads(Path(meta_path).read_bytes())
             eos_id_meta = meta_obj.get("eos_id")
 

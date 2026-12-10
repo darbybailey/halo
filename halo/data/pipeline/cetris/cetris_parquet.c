@@ -1353,6 +1353,12 @@ CetrisPqHandle *cetris_pq_open(
     const uint8_t *file_base = (const uint8_t *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (file_base == MAP_FAILED) return NULL;
+    /* v13.1 MADV_WILLNEED */
+#ifdef MADV_WILLNEED
+    if (col_start_offset >= 0 && col_total_compressed > 0 && (size_t)(col_start_offset + col_total_compressed) <= file_size) {
+        madvise((void *)(file_base + col_start_offset), (size_t)col_total_compressed, MADV_WILLNEED);
+    }
+#endif
 
     size_t cur = (size_t)col_start_offset;
     size_t col_end = (size_t)(col_start_offset + col_total_compressed);

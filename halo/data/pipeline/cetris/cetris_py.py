@@ -286,13 +286,13 @@ def _load_bpe_lib() -> ctypes.CDLL:
         return _BPE_LIB
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
     pq_src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_engine_v13_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_engine_v13_1_1_1_{os.getuid()}.so"
     latest_mtime = max(bpe_src.stat().st_mtime, pq_src.stat().st_mtime)
     if not so_path.exists() or so_path.stat().st_mtime < latest_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
         tmp_o1 = so_path.with_suffix(f".{os.getpid()}.bpe.o")
         tmp_o2 = so_path.with_suffix(f".{os.getpid()}.pq.o")
-        cflags = ["gcc", "-O3", "-march=native", "-DCETRIS_FUSED_BPE", "-pthread", "-fPIC", "-c"]
+        cflags = ["gcc", "-O2", "-march=native", "-DCETRIS_FUSED_BPE", "-pthread", "-fPIC", "-c"]
         p1 = subprocess.Popen(cflags + [str(bpe_src), "-o", str(tmp_o1)])
         p2 = subprocess.Popen(cflags + [str(pq_src), "-o", str(tmp_o2)])
         if p1.wait() != 0 or p2.wait() != 0:
@@ -442,224 +442,244 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
         if os.path.isfile(unsup_path):
             return None
 
-        lib = _load_bpe_lib()
+        lib: ctypes.CDLL | None = None
         eos_id_meta: int | None = None
         if not os.path.isfile(bin_path) or not os.path.isfile(meta_path):
-            cfg = json.loads(Path(tok_json).read_bytes())
-            norm = cfg.get("normalizer")
-            model = cfg.get("model", {})
-            pre = cfg.get("pre_tokenizer") or {}
-            if model.get("type") != "BPE":
-                Path(unsup_path).touch()
-                return None
-
-            is_gemma4 = (
-                isinstance(norm, dict)
-                and norm.get("type") == "Replace"
-                and (norm.get("pattern") or {}).get("String") == " "
-                and norm.get("content") == "\u2581"
-                and pre.get("type") == "Split"
-                and (pre.get("pattern") or {}).get("String") == " "
-                and pre.get("behavior") == "MergedWithPrevious"
-                and not pre.get("invert", False)
-                and bool(model.get("byte_fallback", False))
-            )
-
-            pretok_mode: int | None = None
-            if is_gemma4:
-                pretok_mode = 3
-            else:
-                if (norm is not None and norm.get("type") != "NFC") or model.get("byte_fallback", False):
+            import threading
+            _bg_lib_box: list = []
+            _bg_lib_err: list = []
+            def _bg_compile_lib():
+                try:
+                    _bg_lib_box.append(_load_bpe_lib())
+                except BaseException as _exc:
+                    _bg_lib_err.append(_exc)
+            _bg_lib_thread = threading.Thread(target=_bg_compile_lib)
+            _bg_lib_thread.start()
+            try:
+                cfg = json.loads(Path(tok_json).read_bytes())
+                norm = cfg.get("normalizer")
+                model = cfg.get("model", {})
+                pre = cfg.get("pre_tokenizer") or {}
+                if model.get("type") != "BPE":
                     Path(unsup_path).touch()
                     return None
-                pts = pre.get("pretokenizers") if pre.get("type") == "Sequence" else None
-                if (
-                    not pts
-                    or len(pts) != 2
-                    or pts[0].get("type") != "Split"
-                    or pts[0].get("behavior") != "Isolated"
-                    or pts[0].get("invert", False)
-                    or pts[1].get("type") != "ByteLevel"
-                    or pts[1].get("add_prefix_space", False)
-                    or pts[1].get("use_regex", False)
+
+                is_gemma4 = (
+                    isinstance(norm, dict)
+                    and norm.get("type") == "Replace"
+                    and (norm.get("pattern") or {}).get("String") == " "
+                    and norm.get("content") == "\u2581"
+                    and pre.get("type") == "Split"
+                    and (pre.get("pattern") or {}).get("String") == " "
+                    and pre.get("behavior") == "MergedWithPrevious"
+                    and not pre.get("invert", False)
+                    and bool(model.get("byte_fallback", False))
+                )
+
+                pretok_mode: int | None = None
+                if is_gemma4:
+                    pretok_mode = 3
+                else:
+                    if (norm is not None and norm.get("type") != "NFC") or model.get("byte_fallback", False):
+                        Path(unsup_path).touch()
+                        return None
+                    pts = pre.get("pretokenizers") if pre.get("type") == "Sequence" else None
+                    if (
+                        not pts
+                        or len(pts) != 2
+                        or pts[0].get("type") != "Split"
+                        or pts[0].get("behavior") != "Isolated"
+                        or pts[0].get("invert", False)
+                        or pts[1].get("type") != "ByteLevel"
+                        or pts[1].get("add_prefix_space", False)
+                        or pts[1].get("use_regex", False)
+                    ):
+                        Path(unsup_path).touch()
+                        return None
+                    pretok_mode = _PRETOK_MODE_BY_REGEX.get((pts[0].get("pattern") or {}).get("Regex"))
+                    if pretok_mode is None:
+                        Path(unsup_path).touch()
+                        return None
+
+                added = cfg.get("added_tokens", [])
+                if any(
+                    t.get("lstrip") or t.get("rstrip") or t.get("single_word") or t.get("normalized")
+                    or len(t["content"].encode("utf-8")) > 56
+                    for t in added
                 ):
                     Path(unsup_path).touch()
                     return None
-                pretok_mode = _PRETOK_MODE_BY_REGEX.get((pts[0].get("pattern") or {}).get("Regex"))
-                if pretok_mode is None:
-                    Path(unsup_path).touch()
-                    return None
 
-            added = cfg.get("added_tokens", [])
-            if any(
-                t.get("lstrip") or t.get("rstrip") or t.get("single_word") or t.get("normalized")
-                or len(t["content"].encode("utf-8")) > 56
-                for t in added
-            ):
-                Path(unsup_path).touch()
-                return None
+                vocab = model["vocab"]
+                merges = model["merges"]
+                ignore_merges = 1 if model.get("ignore_merges", False) else 0
 
-            vocab = model["vocab"]
-            merges = model["merges"]
-            ignore_merges = 1 if model.get("ignore_merges", False) else 0
+                m_left = np.empty(len(merges), dtype=np.uint32)
+                m_right = np.empty(len(merges), dtype=np.uint32)
+                m_out = np.empty(len(merges), dtype=np.uint32)
+                for r, m in enumerate(merges):
+                    a, b = m if isinstance(m, list) else m.split(" ")
+                    m_left[r], m_right[r], m_out[r] = vocab[a], vocab[b], vocab[a + b]
 
-            m_left = np.empty(len(merges), dtype=np.uint32)
-            m_right = np.empty(len(merges), dtype=np.uint32)
-            m_out = np.empty(len(merges), dtype=np.uint32)
-            for r, m in enumerate(merges):
-                a, b = m if isinstance(m, list) else m.split(" ")
-                m_left[r], m_right[r], m_out[r] = vocab[a], vocab[b], vocab[a + b]
-
-            bmp_ptr = ctypes.POINTER(ctypes.c_uint32)()
-            if pretok_mode == 3:
-                if any(f"<0x{b:02X}>" not in vocab for b in range(256)):
-                    Path(unsup_path).touch()
-                    return None
-                byte_to_id = np.array([vocab[f"<0x{b:02X}>"] for b in range(256)], dtype=np.uint32)
-                bmp_to_id = np.full(65536, 0xFFFFFFFF, dtype=np.uint32)
-                v_chunks, v_offs, v_ids = [], [0], []
-                cur = 0
-                for tok_str, tid in vocab.items():
-                    if len(tok_str) == 1:
-                        cp = ord(tok_str)
-                        if cp < 0x10000:
-                            bmp_to_id[cp] = tid
-                        else:
-                            raw = tok_str.encode("utf-8")
-                            v_chunks.append(raw)
-                            cur += len(raw)
-                            v_offs.append(cur)
-                            v_ids.append(tid)
-                    elif " " not in tok_str and not (tok_str.startswith("<0x") and tok_str.endswith(">") and len(tok_str) == 6):
-                        raw = tok_str.replace("\u2581", " ").encode("utf-8")
-                        if 2 <= len(raw) <= 11:
-                            v_chunks.append(raw)
-                            cur += len(raw)
-                            v_offs.append(cur)
-                            v_ids.append(tid)
-                vocab_bytes = b"".join(v_chunks)
-                vocab_offs = np.array(v_offs, dtype=np.uint32)
-                vocab_ids = np.array(v_ids, dtype=np.uint32)
-                ucat_bytes = bytes(557056)
-                ht_bits = 21 if len(merges) > 450000 else 20
-                direct_bits = 19
-                bmp_ptr = bmp_to_id.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32))
-            else:
-                bs = (
-                    list(range(ord("!"), ord("~") + 1))
-                    + list(range(ord("\xa1"), ord("\xac") + 1))
-                    + list(range(ord("\xae"), ord("\xff") + 1))
-                )
-                cs, n = bs[:], 0
-                for b in range(256):
-                    if b not in bs:
-                        bs.append(b)
-                        cs.append(256 + n)
-                        n += 1
-                byte_chars = [chr(c) for _, c in sorted(zip(bs, cs))]
-                if any(ch not in vocab for ch in byte_chars):
-                    Path(unsup_path).touch()
-                    return None
-                byte_to_id = np.array([vocab[ch] for ch in byte_chars], dtype=np.uint32)
-                uni_to_byte = {chr(c): b for b, c in zip(bs, cs)}
-
-                ucat_path = f"/tmp/cetris_ucat_v2_{os.getuid()}.bin"
-                if os.path.isfile(ucat_path) and os.path.getsize(ucat_path) == 557056:
-                    ucat_bytes = Path(ucat_path).read_bytes()
+                bmp_ptr = ctypes.POINTER(ctypes.c_uint32)()
+                if pretok_mode == 3:
+                    if any(f"<0x{b:02X}>" not in vocab for b in range(256)):
+                        Path(unsup_path).touch()
+                        return None
+                    byte_to_id = np.array([vocab[f"<0x{b:02X}>"] for b in range(256)], dtype=np.uint32)
+                    bmp_to_id = np.full(65536, 0xFFFFFFFF, dtype=np.uint32)
+                    v_chunks, v_offs, v_ids = [], [0], []
+                    cur = 0
+                    for tok_str, tid in vocab.items():
+                        if len(tok_str) == 1:
+                            cp = ord(tok_str)
+                            if cp < 0x10000:
+                                bmp_to_id[cp] = tid
+                            else:
+                                raw = tok_str.encode("utf-8")
+                                v_chunks.append(raw)
+                                cur += len(raw)
+                                v_offs.append(cur)
+                                v_ids.append(tid)
+                        elif " " not in tok_str and not (tok_str.startswith("<0x") and tok_str.endswith(">") and len(tok_str) == 6):
+                            raw = tok_str.replace("\u2581", " ").encode("utf-8")
+                            if 2 <= len(raw) <= 11:
+                                v_chunks.append(raw)
+                                cur += len(raw)
+                                v_offs.append(cur)
+                                v_ids.append(tid)
+                    vocab_bytes = b"".join(v_chunks)
+                    vocab_offs = np.array(v_offs, dtype=np.uint32)
+                    vocab_ids = np.array(v_ids, dtype=np.uint32)
+                    ucat_bytes = bytes(557056)
+                    ht_bits = 21 if len(merges) > 450000 else 20
+                    direct_bits = 19
+                    bmp_ptr = bmp_to_id.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32))
                 else:
-                    ucat = bytearray(557056)
-                    ws_extra = {0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x85}
-                    for cp in range(0x110000):
-                        cat = unicodedata.category(chr(cp))
-                        if cat == "Ll":
-                            v = 1
-                        elif cat in ("Lu", "Lt"):
-                            v = 2
-                        elif cat in ("Lm", "Lo"):
-                            v = 3
-                        elif cat[0] == "M":
-                            v = 4
-                        elif cat[0] == "N":
-                            v = 5
-                        elif cat in ("Zs", "Zl", "Zp") or cp in ws_extra:
-                            v = 6
-                        else:
-                            v = 0
-                        if v:
-                            ucat[cp >> 1] |= (v << 4) if (cp & 1) else v
-                    ucat_bytes = bytes(ucat)
-                    tmp_u = f"{ucat_path}.{os.getpid()}.tmp"
-                    Path(tmp_u).write_bytes(ucat_bytes)
-                    os.replace(tmp_u, ucat_path)
+                    bs = (
+                        list(range(ord("!"), ord("~") + 1))
+                        + list(range(ord("\xa1"), ord("\xac") + 1))
+                        + list(range(ord("\xae"), ord("\xff") + 1))
+                    )
+                    cs, n = bs[:], 0
+                    for b in range(256):
+                        if b not in bs:
+                            bs.append(b)
+                            cs.append(256 + n)
+                            n += 1
+                    byte_chars = [chr(c) for _, c in sorted(zip(bs, cs))]
+                    if any(ch not in vocab for ch in byte_chars):
+                        Path(unsup_path).touch()
+                        return None
+                    byte_to_id = np.array([vocab[ch] for ch in byte_chars], dtype=np.uint32)
+                    uni_to_byte = {chr(c): b for b, c in zip(bs, cs)}
 
-                v_chunks, v_offs, v_ids = [], [0], []
-                cur = 0
-                for tok_str, tid in vocab.items():
-                    if len(tok_str) >= 2 and (len(tok_str) <= 11 or ignore_merges):
-                        raw = bytes(uni_to_byte[ch] for ch in tok_str)
-                        v_chunks.append(raw)
-                        cur += len(raw)
-                        v_offs.append(cur)
-                        v_ids.append(tid)
-                vocab_bytes = b"".join(v_chunks)
-                vocab_offs = np.array(v_offs, dtype=np.uint32)
-                vocab_ids = np.array(v_ids, dtype=np.uint32)
-                ht_bits = 20
-                direct_bits = 18 if len(vocab) <= 160000 else 19
+                    ucat_path = f"/tmp/cetris_ucat_v2_{os.getuid()}.bin"
+                    if os.path.isfile(ucat_path) and os.path.getsize(ucat_path) == 557056:
+                        ucat_bytes = Path(ucat_path).read_bytes()
+                    else:
+                        ucat = bytearray(557056)
+                        ws_extra = {0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x85}
+                        for cp in range(0x110000):
+                            cat = unicodedata.category(chr(cp))
+                            if cat == "Ll":
+                                v = 1
+                            elif cat in ("Lu", "Lt"):
+                                v = 2
+                            elif cat in ("Lm", "Lo"):
+                                v = 3
+                            elif cat[0] == "M":
+                                v = 4
+                            elif cat[0] == "N":
+                                v = 5
+                            elif cat in ("Zs", "Zl", "Zp") or cp in ws_extra:
+                                v = 6
+                            else:
+                                v = 0
+                            if v:
+                                ucat[cp >> 1] |= (v << 4) if (cp & 1) else v
+                        ucat_bytes = bytes(ucat)
+                        tmp_u = f"{ucat_path}.{os.getpid()}.tmp"
+                        Path(tmp_u).write_bytes(ucat_bytes)
+                        os.replace(tmp_u, ucat_path)
 
-            specials = sorted(added, key=lambda t: -len(t["content"]))
-            specials_raw = b"".join(
-                struct.pack("<II56s", sp["id"], len(sp["content"].encode("utf-8")), sp["content"].encode("utf-8"))
-                for sp in specials
-            )
-            vocab_size = len(vocab) + sum(1 for sp in added if sp["content"] not in vocab)
+                    v_chunks, v_offs, v_ids = [], [0], []
+                    cur = 0
+                    for tok_str, tid in vocab.items():
+                        if len(tok_str) >= 2 and (len(tok_str) <= 11 or ignore_merges):
+                            raw = bytes(uni_to_byte[ch] for ch in tok_str)
+                            v_chunks.append(raw)
+                            cur += len(raw)
+                            v_offs.append(cur)
+                            v_ids.append(tid)
+                    vocab_bytes = b"".join(v_chunks)
+                    vocab_offs = np.array(v_offs, dtype=np.uint32)
+                    vocab_ids = np.array(v_ids, dtype=np.uint32)
+                    ht_bits = 20
+                    direct_bits = 18 if len(vocab) <= 160000 else 19
 
-            tc_path = os.path.join(model_dir, "tokenizer_config.json")
-            if os.path.isfile(tc_path):
-                tc = json.loads(Path(tc_path).read_bytes())
-                eos_tok = tc.get("eos_token")
-                if isinstance(eos_tok, dict):
-                    eos_tok = eos_tok.get("content")
-                if isinstance(eos_tok, str):
-                    for sp in added:
-                        if sp.get("content") == eos_tok:
-                            eos_id_meta = int(sp["id"])
-                            break
-                    if eos_id_meta is None and eos_tok in vocab:
-                        eos_id_meta = int(vocab[eos_tok])
-            if eos_id_meta is None:
-                cfg_path = os.path.join(model_dir, "config.json")
-                if os.path.isfile(cfg_path):
-                    raw_eos = json.loads(Path(cfg_path).read_bytes()).get("eos_token_id")
-                    raw_eos = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
-                    if raw_eos is not None:
-                        eos_id_meta = int(raw_eos)
+                specials = sorted(added, key=lambda t: -len(t["content"]))
+                specials_raw = b"".join(
+                    struct.pack("<II56s", sp["id"], len(sp["content"].encode("utf-8")), sp["content"].encode("utf-8"))
+                    for sp in specials
+                )
+                vocab_size = len(vocab) + sum(1 for sp in added if sp["content"] not in vocab)
 
-            tmp_bin = f"{bin_path}.{os.getpid()}.tmp"
-            nd = lib.cetris_bpe_build_bin(
-                tmp_bin.encode("utf-8"),
-                byte_to_id.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                ucat_bytes,
-                m_left.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                m_right.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                m_out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                len(merges), ht_bits,
-                vocab_bytes,
-                vocab_offs.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                vocab_ids.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                len(vocab_ids), direct_bits,
-                specials_raw, len(specials), vocab_size,
-                pretok_mode, ignore_merges,
-                bmp_ptr,
-            )
-            if nd < 0:
-                if os.path.exists(tmp_bin):
-                    os.unlink(tmp_bin)
-                return None
-            os.replace(tmp_bin, bin_path)
-            tmp_meta = f"{meta_path}.{os.getpid()}.tmp"
-            Path(tmp_meta).write_text(json.dumps({"eos_id": eos_id_meta, "vocab_size": vocab_size}))
-            os.replace(tmp_meta, meta_path)
+                tc_path = os.path.join(model_dir, "tokenizer_config.json")
+                if os.path.isfile(tc_path):
+                    tc = json.loads(Path(tc_path).read_bytes())
+                    eos_tok = tc.get("eos_token")
+                    if isinstance(eos_tok, dict):
+                        eos_tok = eos_tok.get("content")
+                    if isinstance(eos_tok, str):
+                        for sp in added:
+                            if sp.get("content") == eos_tok:
+                                eos_id_meta = int(sp["id"])
+                                break
+                        if eos_id_meta is None and eos_tok in vocab:
+                            eos_id_meta = int(vocab[eos_tok])
+                if eos_id_meta is None:
+                    cfg_path = os.path.join(model_dir, "config.json")
+                    if os.path.isfile(cfg_path):
+                        raw_eos = json.loads(Path(cfg_path).read_bytes()).get("eos_token_id")
+                        raw_eos = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
+                        if raw_eos is not None:
+                            eos_id_meta = int(raw_eos)
+
+                tmp_bin = f"{bin_path}.{os.getpid()}.tmp"
+                _bg_lib_thread.join()
+                if _bg_lib_err:
+                    raise _bg_lib_err[0]
+                lib = _bg_lib_box[0]
+                nd = lib.cetris_bpe_build_bin(
+                    tmp_bin.encode("utf-8"),
+                    byte_to_id.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+                    ucat_bytes,
+                    m_left.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+                    m_right.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+                    m_out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+                    len(merges), ht_bits,
+                    vocab_bytes,
+                    vocab_offs.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+                    vocab_ids.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+                    len(vocab_ids), direct_bits,
+                    specials_raw, len(specials), vocab_size,
+                    pretok_mode, ignore_merges,
+                    bmp_ptr,
+                )
+                if nd < 0:
+                    if os.path.exists(tmp_bin):
+                        os.unlink(tmp_bin)
+                    return None
+                os.replace(tmp_bin, bin_path)
+                tmp_meta = f"{meta_path}.{os.getpid()}.tmp"
+                Path(tmp_meta).write_text(json.dumps({"eos_id": eos_id_meta, "vocab_size": vocab_size}))
+                os.replace(tmp_meta, meta_path)
+            finally:
+                if _bg_lib_thread.is_alive():
+                    _bg_lib_thread.join()
+        if lib is None:
+            lib = _load_bpe_lib()
         else:
             meta_obj = json.loads(Path(meta_path).read_bytes())
             eos_id_meta = meta_obj.get("eos_id")

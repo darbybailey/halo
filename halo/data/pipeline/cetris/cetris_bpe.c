@@ -1724,28 +1724,6 @@ static void encode_doc(const CetrisBpe *bpe, const uint8_t *s, size_t len,
     size_t pos = 0, seg_start = 0;
     if (bpe->n_sp_triggers == 1) {
         uint8_t trig = bpe->sp_triggers[0];
-#ifdef __AVX2__
-        const __m256i v_trig = _mm256_set1_epi8((char)trig);
-        while (pos + 32 <= len) {
-            __m256i v = _mm256_loadu_si256((const __m256i *)(s + pos));
-            uint32_t mask = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, v_trig));
-            while (mask) {
-                uint32_t off = (uint32_t)__builtin_ctz(mask);
-                size_t hit_pos = pos + off;
-                uint32_t sid, slen;
-                if (match_special_at(bpe, s, hit_pos, len, &sid, &slen)) {
-                    if (hit_pos > seg_start) encode_segment(bpe, s + seg_start, hit_pos - seg_start, out, pcache, gpcache, gs, st);
-                    vec_push(out, sid);
-                    pos = hit_pos + slen;
-                    seg_start = pos;
-                    goto next_sp1_avx;
-                }
-                mask &= mask - 1u;
-            }
-            pos += 32;
-        next_sp1_avx:;
-        }
-#endif
         while (pos < len) {
             const uint8_t *hit = (const uint8_t *)memchr(s + pos, trig, len - pos);
             if (!hit) break;
@@ -1757,6 +1735,46 @@ static void encode_doc(const CetrisBpe *bpe, const uint8_t *s, size_t len,
                 pos += slen;
                 seg_start = pos;
                 continue;
+            }
+            pos++;
+        }
+    } else if (bpe->n_sp_triggers == 2) {
+        uint8_t t0 = bpe->sp_triggers[0], t1 = bpe->sp_triggers[1];
+#ifdef __AVX2__
+        const __m256i vt0 = _mm256_set1_epi8((char)t0);
+        const __m256i vt1 = _mm256_set1_epi8((char)t1);
+        while (pos + 32 <= len) {
+            __m256i v = _mm256_loadu_si256((const __m256i *)(s + pos));
+            __m256i eq = _mm256_or_si256(_mm256_cmpeq_epi8(v, vt0), _mm256_cmpeq_epi8(v, vt1));
+            uint32_t mask = (uint32_t)_mm256_movemask_epi8(eq);
+            while (mask) {
+                uint32_t off = (uint32_t)__builtin_ctz(mask);
+                size_t hit_pos = pos + off;
+                uint32_t sid, slen;
+                if (match_special_at(bpe, s, hit_pos, len, &sid, &slen)) {
+                    if (hit_pos > seg_start) encode_segment(bpe, s + seg_start, hit_pos - seg_start, out, pcache, gpcache, gs, st);
+                    vec_push(out, sid);
+                    pos = hit_pos + slen;
+                    seg_start = pos;
+                    goto next_sp2_avx;
+                }
+                mask &= mask - 1u;
+            }
+            pos += 32;
+        next_sp2_avx:;
+        }
+#endif
+        while (pos < len) {
+            uint8_t c = s[pos];
+            if (__builtin_expect(c == t0 || c == t1, 0)) {
+                uint32_t sid, slen;
+                if (match_special_at(bpe, s, pos, len, &sid, &slen)) {
+                    if (pos > seg_start) encode_segment(bpe, s + seg_start, pos - seg_start, out, pcache, gpcache, gs, st);
+                    vec_push(out, sid);
+                    pos += slen;
+                    seg_start = pos;
+                    continue;
+                }
             }
             pos++;
         }

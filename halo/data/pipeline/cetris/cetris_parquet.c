@@ -2806,4 +2806,547 @@ void cetris_v12_session_destroy(CetrisV12Session *sess) {
     free(sess);
 }
 
+
+/* ============================================================================
+ * v13: Sub-Page 64-Doc Work Stealing + Persistent Static Zero-munmap Arena
+ * ============================================================================ */
+
+#define V13_CHUNK_DOCS 64
+
+typedef struct {
+    const uint8_t *ptr;
+    uint32_t       len;
+} V13DocSlice;
+
+typedef struct {
+    int32_t tid;
+    size_t  tok_off;
+    size_t  rlen_off;
+    int32_t n_rows;
+} V13ChunkMeta;
+
+typedef struct {
+    uint8_t *buf;
+    size_t   cap;
+} V13DecompBuf;
+
+typedef struct {
+    V12ThreadSlab  slabs[32];
+    V12ArenaSlot   slots[2];
+    V13DecompBuf  *pbufs;
+    size_t         pbufs_cap;
+    int64_t       *page_doc_base;
+    size_t         page_doc_base_cap;
+    V13DocSlice   *docs;
+    size_t         docs_cap;
+    V13ChunkMeta  *cmetas;
+    size_t         cmetas_cap;
+    V11RowRef     *refs;
+    size_t         refs_cap;
+    V11BlockPlan  *plans;
+    size_t         plans_cap;
+    uint32_t      *carry_toks;
+    size_t         carry_toks_cap;
+    int64_t       *carry_offs;
+    size_t         carry_offs_cap;
+    uint32_t      *next_carry_toks;
+    size_t         next_carry_toks_cap;
+    int64_t       *next_carry_offs;
+    size_t         next_carry_offs_cap;
+} CetrisV13Arena;
+
+static CetrisV13Arena g_v13_arena;
+
+typedef struct CetrisV13Session CetrisV13Session;
+
+typedef struct {
+    int               tid;
+    CetrisV13Session *sess;
+} V13PoolWorkerArg;
+
+struct CetrisV13Session {
+    CetrisPqHandle   *pq;
+    const CetrisBpe  *bpe;
+    CetrisV13Arena   *arena;
+    int               nt;
+    int32_t           batch_rows;
+    int32_t           seq_length;
+    int32_t           eos_id;
+    int               append_eos;
+
+    pthread_t          threads[32];
+    V13PoolWorkerArg   wargs[32];
+    CetrisBpeThreadCtx bpe_ctxs[32];
+    int                bpe_ctx_inited[32];
+    pthread_barrier_t  start_bar;
+    pthread_barrier_t  step_bar;
+    pthread_barrier_t  done_bar;
+    int                shutdown;
+
+    int32_t           p0;
+    int32_t           p1;
+    int               slot_idx;
+    int               is_last;
+    int64_t           group_docs;
+    int32_t           num_chunks;
+    int32_t           next_page;
+    int32_t           next_chunk;
+    int32_t           next_blk_p1;
+    int32_t           next_blk_p2;
+    int               error;
+
+    int64_t           total_docs;
+    int64_t           pack_docs;
+    int32_t           num_blocks;
+    int32_t           carry_ndocs;
+    int32_t           next_carry_ndocs;
+};
+
+static void v13_execute_group(CetrisV13Session *sess, int tid) {
+    CetrisPqHandle *pq = sess->pq;
+    const CetrisBpe *bpe = sess->bpe;
+    CetrisV13Arena *ar = sess->arena;
+    V12ThreadSlab *slab = &ar->slabs[tid];
+
+    if (!sess->bpe_ctx_inited[tid]) {
+        cetris_bpe_thread_ctx_init(bpe, tid, &sess->bpe_ctxs[tid]);
+        sess->bpe_ctx_inited[tid] = 1;
+    }
+    slab->tok_len = 0;
+    slab->rlen_len = 0;
+
+    /* Phase A: Parallel Snappy decompression into per-page buffers + flat doc slices */
+    for (;;) {
+        int32_t p = __atomic_fetch_add(&sess->next_page, 1, __ATOMIC_RELAXED);
+        if (p >= sess->p1) break;
+        if (__atomic_load_n(&sess->error, __ATOMIC_RELAXED) != 0) break;
+
+        int32_t rel = p - sess->p0;
+        const PageDesc *pd = &pq->pages[p];
+        int32_t take = pq->page_row_limit[p];
+        V13DecompBuf *db = &ar->pbufs[rel];
+        size_t need_cap = (size_t)pd->uncomp_size + 64;
+        if (need_cap > db->cap) {
+            size_t ncap = need_cap + (need_cap >> 3);
+            uint8_t *nb = (uint8_t *)realloc(db->buf, ncap);
+            if (!nb) { __atomic_store_n(&sess->error, -101, __ATOMIC_RELAXED); break; }
+            db->buf = nb;
+            db->cap = ncap;
+        }
+
+        size_t ulen = 0;
+        const uint8_t *src = pq->file_base + pd->data_offset;
+        const uint8_t *payload = NULL;
+        size_t plen = 0;
+
+        if (pd->page_type == 0) {
+            if (snappy_decompress(src, (size_t)pd->comp_size, db->buf, (size_t)pd->uncomp_size, &ulen) != 0 || ulen < 4) {
+                __atomic_store_n(&sess->error, -102, __ATOMIC_RELAXED);
+                break;
+            }
+            uint32_t dlen;
+            memcpy(&dlen, db->buf, 4);
+            if (4 + (size_t)dlen > ulen) { __atomic_store_n(&sess->error, -103, __ATOMIC_RELAXED); break; }
+            payload = db->buf + 4 + dlen;
+            plen = ulen - 4 - dlen;
+        } else if (pd->page_type == 3) {
+            size_t lvl_bytes = (size_t)pd->def_len_v2 + (size_t)pd->rep_len_v2;
+            size_t comp_val_len = (size_t)pd->comp_size - lvl_bytes;
+            size_t uncomp_val_len = (size_t)pd->uncomp_size - lvl_bytes;
+            if (pd->is_comp_v2) {
+                if (snappy_decompress(src + lvl_bytes, comp_val_len, db->buf, uncomp_val_len, &ulen) != 0) {
+                    __atomic_store_n(&sess->error, -104, __ATOMIC_RELAXED);
+                    break;
+                }
+            } else {
+                memcpy(db->buf, src + lvl_bytes, uncomp_val_len);
+                ulen = uncomp_val_len;
+            }
+            payload = db->buf;
+            plen = ulen;
+        } else {
+            __atomic_store_n(&sess->error, -105, __ATOMIC_RELAXED);
+            break;
+        }
+
+        V13DocSlice *dst = ar->docs + ar->page_doc_base[rel];
+        if (pd->encoding == 0) {
+            size_t cur = 0;
+            for (int32_t i = 0; i < take; i++) {
+                if (cur + 4 > plen) { __atomic_store_n(&sess->error, -106, __ATOMIC_RELAXED); break; }
+                uint32_t slen;
+                memcpy(&slen, payload + cur, 4);
+                cur += 4;
+                if (slen == 0 || cur + slen > plen) { __atomic_store_n(&sess->error, -107, __ATOMIC_RELAXED); break; }
+                dst[i].ptr = payload + cur;
+                dst[i].len = slen;
+                cur += slen;
+            }
+        } else if (pd->encoding == 2 || pd->encoding == 8) {
+            if (pd->num_values > slab->dict_idxs_cap) {
+                slab->dict_idxs_cap = pd->num_values;
+                slab->dict_idxs = (uint32_t *)realloc(slab->dict_idxs, (size_t)slab->dict_idxs_cap * sizeof(uint32_t));
+                if (!slab->dict_idxs) { __atomic_store_n(&sess->error, -108, __ATOMIC_RELAXED); break; }
+            }
+            if (decode_rle_dict_indices(payload, plen, pd->num_values, slab->dict_idxs) != 0) {
+                __atomic_store_n(&sess->error, -109, __ATOMIC_RELAXED);
+                break;
+            }
+            for (int32_t i = 0; i < take; i++) {
+                uint32_t di = slab->dict_idxs[i];
+                if ((int32_t)di >= pq->dict_len || pq->dict_slices[di].len == 0) {
+                    __atomic_store_n(&sess->error, -110, __ATOMIC_RELAXED);
+                    break;
+                }
+                dst[i].ptr = pq->dict_slices[di].ptr;
+                dst[i].len = (uint32_t)pq->dict_slices[di].len;
+            }
+        } else {
+            __atomic_store_n(&sess->error, -111, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+
+    pthread_barrier_wait(&sess->step_bar);
+
+    /* Phase B: Sub-page 64-doc work stealing across all 16 cores */
+    if (sess->error == 0 && sess->num_chunks > 0) {
+        CetrisBpeThreadCtx *bctx = &sess->bpe_ctxs[tid];
+        for (;;) {
+            int32_t c = __atomic_fetch_add(&sess->next_chunk, 1, __ATOMIC_RELAXED);
+            if (c >= sess->num_chunks) break;
+            if (__atomic_load_n(&sess->error, __ATOMIC_RELAXED) != 0) break;
+
+            int64_t d0 = (int64_t)c * V13_CHUNK_DOCS;
+            int64_t d1 = d0 + V13_CHUNK_DOCS;
+            if (d1 > sess->group_docs) d1 = sess->group_docs;
+            int32_t nr = (int32_t)(d1 - d0);
+
+            if (slab->rlen_len + (size_t)nr > slab->rlen_cap) {
+                size_t ncap = slab->rlen_cap ? slab->rlen_cap : 16384;
+                while (ncap < slab->rlen_len + (size_t)nr) ncap <<= 1;
+                int32_t *nrl = (int32_t *)realloc(slab->rlens, ncap * sizeof(int32_t));
+                if (!nrl) { __atomic_store_n(&sess->error, -112, __ATOMIC_RELAXED); break; }
+                slab->rlens = nrl;
+                slab->rlen_cap = ncap;
+            }
+            if (slab->tok_cap == 0) {
+                slab->tok_cap = (1ULL << 20);
+                slab->toks = (uint32_t *)malloc(slab->tok_cap * sizeof(uint32_t));
+                if (!slab->toks) { __atomic_store_n(&sess->error, -113, __ATOMIC_RELAXED); break; }
+            }
+
+            size_t c_tok_off = slab->tok_len;
+            size_t c_rlen_off = slab->rlen_len;
+            for (int32_t i = 0; i < nr; i++) {
+                const V13DocSlice sl = ar->docs[d0 + i];
+                size_t before = slab->tok_len;
+                cetris_bpe_encode_doc_ctx(bpe, sl.ptr, (size_t)sl.len, bctx, &slab->toks, &slab->tok_len, &slab->tok_cap);
+                slab->rlens[c_rlen_off + (size_t)i] = (int32_t)(slab->tok_len - before);
+            }
+            slab->rlen_len = c_rlen_off + (size_t)nr;
+
+            V13ChunkMeta *cm = &ar->cmetas[c];
+            cm->tid = tid;
+            cm->tok_off = c_tok_off;
+            cm->rlen_off = c_rlen_off;
+            cm->n_rows = nr;
+        }
+    }
+
+    pthread_barrier_wait(&sess->step_bar);
+
+    /* Phase C: Build flat row refs on tid 0 */
+    if (tid == 0 && sess->error == 0) {
+        int64_t tot_docs = (int64_t)sess->carry_ndocs + sess->group_docs;
+        sess->total_docs = tot_docs;
+        sess->pack_docs = sess->is_last ? tot_docs : ((tot_docs / sess->batch_rows) * sess->batch_rows);
+        sess->num_blocks = (int32_t)((sess->pack_docs + sess->batch_rows - 1) / sess->batch_rows);
+
+        if (tot_docs > 0) {
+            if (v12_ensure_buf((void **)&ar->refs, &ar->refs_cap, (size_t)tot_docs, sizeof(V11RowRef), 0) != 0) {
+                sess->error = -114;
+            } else {
+                int64_t d = 0;
+                for (int32_t r = 0; r < sess->carry_ndocs; r++) {
+                    int64_t s0 = ar->carry_offs[r];
+                    int64_t s1 = ar->carry_offs[r + 1];
+                    ar->refs[d].ptr = ar->carry_toks + s0;
+                    ar->refs[d].len = (int32_t)(s1 - s0);
+                    d++;
+                }
+                for (int32_t c = 0; c < sess->num_chunks; c++) {
+                    const V13ChunkMeta *cm = &ar->cmetas[c];
+                    const V12ThreadSlab *ts = &ar->slabs[cm->tid];
+                    const uint32_t *base_tok = ts->toks + cm->tok_off;
+                    const int32_t *base_rl = ts->rlens + cm->rlen_off;
+                    size_t cur = 0;
+                    for (int32_t r = 0; r < cm->n_rows; r++) {
+                        int32_t rl = base_rl[r];
+                        ar->refs[d].ptr = base_tok + cur;
+                        ar->refs[d].len = rl;
+                        cur += (size_t)rl;
+                        d++;
+                    }
+                }
+            }
+        }
+        if (sess->error == 0 && sess->num_blocks > 0) {
+            if (v12_ensure_buf((void **)&ar->plans, &ar->plans_cap, (size_t)sess->num_blocks, sizeof(V11BlockPlan), 0) != 0) {
+                sess->error = -115;
+            }
+        }
+    }
+
+    pthread_barrier_wait(&sess->step_bar);
+
+    /* Phase D: Parallel BFD Phase 1 planning */
+    if (sess->error == 0 && sess->num_blocks > 0) {
+        for (;;) {
+            int32_t blk = __atomic_fetch_add(&sess->next_blk_p1, 1, __ATOMIC_RELAXED);
+            if (blk >= sess->num_blocks) break;
+            int64_t row_start = (int64_t)blk * sess->batch_rows;
+            int64_t rem = sess->pack_docs - row_start;
+            int32_t n_rows = rem > sess->batch_rows ? sess->batch_rows : (int32_t)rem;
+            v11_plan_one_block(ar->refs, row_start, n_rows, sess->seq_length, sess->append_eos, &ar->plans[blk]);
+        }
+    }
+
+    pthread_barrier_wait(&sess->step_bar);
+
+    /* Phase E: Prefix sum + reusable hugepage slot ensure + carry copy */
+    if (tid == 0 && sess->error == 0) {
+        int64_t bin_cursor = 0, tok_cursor = 0, doc_cursor = 0;
+        for (int32_t blk = 0; blk < sess->num_blocks; blk++) {
+            ar->plans[blk].bin_base = bin_cursor;
+            ar->plans[blk].tok_base = tok_cursor;
+            ar->plans[blk].doc_base = doc_cursor;
+            bin_cursor += ar->plans[blk].num_bins;
+            tok_cursor += ar->plans[blk].num_tokens;
+            doc_cursor += ar->plans[blk].num_docs;
+        }
+        V12ArenaSlot *slot = &ar->slots[sess->slot_idx];
+        slot->num_bins = bin_cursor;
+        slot->num_tokens = tok_cursor;
+        slot->num_docs = doc_cursor;
+        if (bin_cursor > 0) {
+            if (v12_ensure_buf((void **)&slot->values, &slot->values_cap, (size_t)(tok_cursor > 0 ? tok_cursor : 1), sizeof(int32_t), 1) != 0 ||
+                v12_ensure_buf((void **)&slot->offsets, &slot->offsets_cap, (size_t)(bin_cursor + 1), sizeof(int64_t), 0) != 0 ||
+                v12_ensure_buf((void **)&slot->seq_lengths, &slot->seq_lengths_cap, (size_t)(doc_cursor > 0 ? doc_cursor : 1), sizeof(int32_t), 0) != 0 ||
+                v12_ensure_buf((void **)&slot->seq_offsets, &slot->seq_offsets_cap, (size_t)(bin_cursor + 1), sizeof(int32_t), 0) != 0) {
+                sess->error = -116;
+            } else {
+                slot->offsets[0] = 0;
+                slot->seq_offsets[0] = 0;
+            }
+        }
+        int64_t rem_docs = sess->total_docs - sess->pack_docs;
+        sess->next_carry_ndocs = (int32_t)rem_docs;
+        if (sess->error == 0 && rem_docs > 0) {
+            int64_t rem_toks = 0;
+            for (int64_t i = sess->pack_docs; i < sess->total_docs; i++) rem_toks += (int64_t)ar->refs[i].len;
+            if (v12_ensure_buf((void **)&ar->next_carry_toks, &ar->next_carry_toks_cap, (size_t)(rem_toks > 0 ? rem_toks : 1), sizeof(uint32_t), 0) != 0 ||
+                v12_ensure_buf((void **)&ar->next_carry_offs, &ar->next_carry_offs_cap, (size_t)(rem_docs + 1), sizeof(int64_t), 0) != 0) {
+                sess->error = -117;
+            } else {
+                ar->next_carry_offs[0] = 0;
+                int64_t cur = 0;
+                for (int64_t r = 0; r < rem_docs; r++) {
+                    const V11RowRef *rr = &ar->refs[sess->pack_docs + r];
+                    if (rr->len > 0) memcpy(ar->next_carry_toks + cur, rr->ptr, (size_t)rr->len * sizeof(uint32_t));
+                    cur += (int64_t)rr->len;
+                    ar->next_carry_offs[r + 1] = cur;
+                }
+            }
+        }
+    }
+
+    pthread_barrier_wait(&sess->step_bar);
+
+    /* Phase F: Parallel BFD Phase 2 scatter into output slot */
+    if (sess->error == 0 && sess->num_blocks > 0) {
+        V12ArenaSlot *slot = &ar->slots[sess->slot_idx];
+        if (slot->num_bins > 0) {
+            for (;;) {
+                int32_t blk = __atomic_fetch_add(&sess->next_blk_p2, 1, __ATOMIC_RELAXED);
+                if (blk >= sess->num_blocks) break;
+                V11BlockPlan *bp = &ar->plans[blk];
+                if (bp->num_bins == 0) continue;
+
+                int64_t row_start = (int64_t)blk * sess->batch_rows;
+                int64_t tok_cursor = bp->tok_base;
+                int64_t doc_cursor = bp->doc_base;
+                int64_t bin_base   = bp->bin_base;
+
+                for (int32_t b = 0; b < bp->num_bins; b++) {
+                    for (int32_t i = bp->bin_doc_head[b]; i != -1; i = bp->doc_next_in_bin[i]) {
+                        int32_t r = bp->sorted[i].orig_row;
+                        int32_t eff_len = bp->sorted[i].len;
+                        int32_t copy_len = bp->sorted[i].orig_len;
+                        if (copy_len > 0) {
+                            memcpy(slot->values + tok_cursor, ar->refs[row_start + r].ptr, (size_t)copy_len * sizeof(int32_t));
+                        }
+                        if (sess->append_eos && copy_len < eff_len) {
+                            slot->values[tok_cursor + copy_len] = sess->eos_id;
+                        }
+                        tok_cursor += eff_len;
+                        slot->seq_lengths[doc_cursor++] = eff_len;
+                    }
+                    slot->offsets[bin_base + b + 1] = tok_cursor;
+                    slot->seq_offsets[bin_base + b + 1] = (int32_t)doc_cursor;
+                }
+            }
+        }
+    }
+}
+
+static void *v13_pool_worker_main(void *arg) {
+    V13PoolWorkerArg *wa = (V13PoolWorkerArg *)arg;
+    CetrisV13Session *sess = wa->sess;
+    int tid = wa->tid;
+    for (;;) {
+        pthread_barrier_wait(&sess->start_bar);
+        if (sess->shutdown) break;
+        v13_execute_group(sess, tid);
+        pthread_barrier_wait(&sess->done_bar);
+    }
+    return NULL;
+}
+
+CetrisV13Session *cetris_v13_session_create(
+    CetrisPqHandle  *pq,
+    const CetrisBpe *bpe,
+    int32_t          batch_rows,
+    int32_t          seq_length,
+    int32_t          eos_id,
+    int32_t          append_eos,
+    int32_t          num_threads
+) {
+    if (!pq || !bpe || seq_length <= 0 || seq_length > 4096 || batch_rows <= 0 || batch_rows > 2048) return NULL;
+    int nt = num_threads < 1 ? 1 : (num_threads > 32 ? 32 : num_threads);
+
+    CetrisV13Session *sess = (CetrisV13Session *)calloc(1, sizeof(CetrisV13Session));
+    if (!sess) return NULL;
+    sess->pq = pq;
+    sess->bpe = bpe;
+    sess->arena = &g_v13_arena;
+    sess->nt = nt;
+    sess->batch_rows = batch_rows;
+    sess->seq_length = seq_length;
+    sess->eos_id = eos_id;
+    sess->append_eos = append_eos ? 1 : 0;
+
+    pthread_barrier_init(&sess->start_bar, NULL, (unsigned)nt);
+    pthread_barrier_init(&sess->step_bar, NULL, (unsigned)nt);
+    pthread_barrier_init(&sess->done_bar, NULL, (unsigned)nt);
+
+    for (int t = 0; t < nt; t++) {
+        sess->wargs[t].tid = t;
+        sess->wargs[t].sess = sess;
+    }
+    for (int t = 1; t < nt; t++) {
+        pthread_create(&sess->threads[t], NULL, v13_pool_worker_main, &sess->wargs[t]);
+    }
+    return sess;
+}
+
+int cetris_v13_session_run_group(
+    CetrisV13Session     *sess,
+    int32_t               slot_idx,
+    int32_t               page_start,
+    int32_t               page_end,
+    int32_t               is_last,
+    CetrisPqPackedResult *out
+) {
+    if (!sess || !out || slot_idx < 0 || slot_idx > 1) return -1;
+    if (page_start < 0 || page_end > sess->pq->num_pages || page_start >= page_end) return -1;
+    memset(out, 0, sizeof(*out));
+
+    CetrisV13Arena *ar = sess->arena;
+    int32_t np = page_end - page_start;
+    if ((size_t)np > ar->pbufs_cap) {
+        size_t old_cap = ar->pbufs_cap;
+        V13DecompBuf *nb = (V13DecompBuf *)realloc(ar->pbufs, (size_t)np * sizeof(V13DecompBuf));
+        if (!nb) return -2;
+        memset(nb + old_cap, 0, ((size_t)np - old_cap) * sizeof(V13DecompBuf));
+        ar->pbufs = nb;
+        ar->pbufs_cap = (size_t)np;
+    }
+    if (v12_ensure_buf((void **)&ar->page_doc_base, &ar->page_doc_base_cap, (size_t)np, sizeof(int64_t), 0) != 0) {
+        return -3;
+    }
+
+    int64_t gdocs = 0;
+    for (int32_t i = 0; i < np; i++) {
+        ar->page_doc_base[i] = gdocs;
+        gdocs += (int64_t)sess->pq->page_row_limit[page_start + i];
+    }
+    int32_t nchunks = (int32_t)((gdocs + V13_CHUNK_DOCS - 1) / V13_CHUNK_DOCS);
+
+    if (gdocs > 0 && v12_ensure_buf((void **)&ar->docs, &ar->docs_cap, (size_t)gdocs, sizeof(V13DocSlice), 0) != 0) {
+        return -4;
+    }
+    if (nchunks > 0 && v12_ensure_buf((void **)&ar->cmetas, &ar->cmetas_cap, (size_t)nchunks, sizeof(V13ChunkMeta), 0) != 0) {
+        return -5;
+    }
+
+    sess->p0 = page_start;
+    sess->p1 = page_end;
+    sess->slot_idx = slot_idx;
+    sess->is_last = is_last ? 1 : 0;
+    sess->group_docs = gdocs;
+    sess->num_chunks = nchunks;
+    sess->next_page = page_start;
+    sess->next_chunk = 0;
+    sess->next_blk_p1 = 0;
+    sess->next_blk_p2 = 0;
+    sess->error = 0;
+
+    if (sess->nt == 1) {
+        v13_execute_group(sess, 0);
+    } else {
+        pthread_barrier_wait(&sess->start_bar);
+        v13_execute_group(sess, 0);
+        pthread_barrier_wait(&sess->done_bar);
+    }
+
+    if (sess->error != 0) return sess->error;
+
+    uint32_t *tmp_t = ar->carry_toks;       size_t tmp_tc = ar->carry_toks_cap;
+    int64_t  *tmp_o = ar->carry_offs;       size_t tmp_oc = ar->carry_offs_cap;
+    ar->carry_toks = ar->next_carry_toks;   ar->carry_toks_cap = ar->next_carry_toks_cap;
+    ar->carry_offs = ar->next_carry_offs;   ar->carry_offs_cap = ar->next_carry_offs_cap;
+    sess->carry_ndocs = sess->next_carry_ndocs;
+    ar->next_carry_toks = tmp_t;            ar->next_carry_toks_cap = tmp_tc;
+    ar->next_carry_offs = tmp_o;            ar->next_carry_offs_cap = tmp_oc;
+    sess->next_carry_ndocs = 0;
+
+    V12ArenaSlot *slot = &ar->slots[slot_idx];
+    out->out_values = slot->values;
+    out->out_offsets = slot->offsets;
+    out->out_seq_lengths = slot->seq_lengths;
+    out->out_seq_offsets = slot->seq_offsets;
+    out->out_num_bins = slot->num_bins;
+    out->out_num_tokens = slot->num_tokens;
+    out->out_num_docs = slot->num_docs;
+    return 0;
+}
+
+void cetris_v13_session_destroy(CetrisV13Session *sess) {
+    if (!sess) return;
+    if (sess->nt > 1) {
+        sess->shutdown = 1;
+        pthread_barrier_wait(&sess->start_bar);
+        for (int t = 1; t < sess->nt; t++) pthread_join(sess->threads[t], NULL);
+    }
+    pthread_barrier_destroy(&sess->start_bar);
+    pthread_barrier_destroy(&sess->step_bar);
+    pthread_barrier_destroy(&sess->done_bar);
+    for (int t = 0; t < sess->nt; t++) {
+        if (sess->bpe_ctx_inited[t]) cetris_bpe_thread_ctx_fini(&sess->bpe_ctxs[t]);
+    }
+    /* Keep g_v13_arena buffers allocated (zero munmap inside clock; reclaimed on exit) */
+    free(sess);
+}
+
 #endif

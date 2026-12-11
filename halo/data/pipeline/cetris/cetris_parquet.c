@@ -323,6 +323,7 @@ typedef struct {
     uint32_t       len;
 } StrSlice;
 
+#if !defined(CETRIS_FUSED_BPE) || defined(CETRIS_LEGACY)
 typedef struct {
     PageDesc desc;
     size_t   uncomp_off;
@@ -1307,6 +1308,8 @@ void cetris_copy_and_free_chunks_mt(
     }
 }
 
+#endif /* !CETRIS_FUSED_BPE || CETRIS_LEGACY */
+
 /* === CETRIS_FUSED_PARQUET_BPE === */
 #ifdef CETRIS_FUSED_BPE
 typedef struct CetrisBpe CetrisBpe;
@@ -1454,6 +1457,7 @@ void cetris_pq_close(CetrisPqHandle *h) {
     free(h);
 }
 
+#ifdef CETRIS_LEGACY
 typedef struct {
     uint32_t *toks;
     size_t    n_toks;
@@ -1690,6 +1694,8 @@ int cetris_pq_encode_pages_bpe_mt(
     return 0;
 }
 
+#endif /* CETRIS_LEGACY (page_bpe) */
+
 /* ============================================================================
  * v11: Fused Page-Direct 16-Thread BFD Packer (Eliminates 832 MB DRAM gather)
  * ============================================================================ */
@@ -1892,6 +1898,7 @@ static void v11_plan_one_block(
     bp->num_docs = non_empty;
 }
 
+#ifdef CETRIS_LEGACY
 typedef struct {
     CetrisPqHandle       *pq;
     const CetrisBpe      *bpe;
@@ -2279,6 +2286,8 @@ int cetris_pq_encode_pack_bfd_mt(
 }
 
 
+#endif /* CETRIS_LEGACY (v11 pack) */
+
 /* ============================================================================
  * v12: Persistent 16-Thread Pool + Per-Thread Slabs + 2-Slot Reusable Arena
  *      (Zero per-page malloc/free, zero mid-flight munmap TLB shootdowns)
@@ -2319,6 +2328,7 @@ typedef struct {
     int64_t  num_docs;
 } V12ArenaSlot;
 
+#ifdef CETRIS_LEGACY
 typedef struct CetrisV12Session CetrisV12Session;
 
 typedef struct {
@@ -2377,6 +2387,8 @@ struct CetrisV12Session {
     int32_t           next_carry_ndocs;
 };
 
+#endif /* CETRIS_LEGACY (v12 struct) */
+
 static int v12_ensure_buf(void **ptr, size_t *cap, size_t need, size_t elem_sz, int huge) {
     if (need <= *cap) return 0;
     size_t ncap = need + (need >> 3) + 64;
@@ -2394,6 +2406,7 @@ static int v12_ensure_buf(void **ptr, size_t *cap, size_t need, size_t elem_sz, 
     return 0;
 }
 
+#ifdef CETRIS_LEGACY
 static void v12_execute_group(CetrisV12Session *sess, int tid) {
     CetrisPqHandle *pq = sess->pq;
     const CetrisBpe *bpe = sess->bpe;
@@ -2812,6 +2825,8 @@ void cetris_v12_session_destroy(CetrisV12Session *sess) {
     free(sess);
 }
 
+
+#endif /* CETRIS_LEGACY (v12 impl) */
 
 /* ============================================================================
  * v13: Sub-Page 64-Doc Work Stealing + Persistent Static Zero-munmap Arena
@@ -3353,6 +3368,453 @@ void cetris_v13_session_destroy(CetrisV13Session *sess) {
     }
     /* Keep g_v13_arena buffers allocated (zero munmap inside clock; reclaimed on exit) */
     free(sess);
+}
+
+/* ============================================================================
+ * v14.1: Direct-Emit Unpacked Tokenization (Snappy -> 256-doc BPE -> int32 Arrow)
+ *        Zero slab->toks copy, zero Phase D scatter, 50% fewer cold page faults.
+ * ============================================================================ */
+
+#define V14_CHUNK_DOCS 256
+
+typedef struct {
+    int32_t *values;
+    int32_t *offsets;
+    int64_t  n_rows;
+    int64_t  n_tokens;
+} CetrisTokChunk;
+
+typedef struct {
+    CetrisTokChunk *chunks;
+    int32_t         num_chunks;
+    int64_t         total_rows;
+    int64_t         total_tokens;
+} CetrisTokResult;
+
+typedef struct V14TokSession V14TokSession;
+
+typedef struct {
+    int            tid;
+    V14TokSession *sess;
+} V14TokWorkerArg;
+
+struct V14TokSession {
+    CetrisPqHandle   *pq;
+    const CetrisBpe  *bpe;
+    CetrisV13Arena   *arena;
+    CetrisTokChunk   *group_chunks;
+    size_t            group_chunks_cap;
+    int               nt;
+    int32_t           eos_id;
+    int               append_eos;
+    int               truncate;
+    int32_t           cap;
+
+    pthread_t          threads[32];
+    V14TokWorkerArg    wargs[32];
+    CetrisBpeThreadCtx bpe_ctxs[32];
+    int                bpe_ctx_inited[32];
+    pthread_barrier_t  start_bar;
+    pthread_barrier_t  step_bar;
+    pthread_barrier_t  done_bar;
+    int                shutdown;
+
+    int32_t  p0;
+    int32_t  p1;
+    int64_t  group_docs;
+    int32_t  num_chunks;
+    int32_t  next_page;
+    int32_t  next_chunk;
+    int      error;
+};
+
+static void v14_tok_execute_group(V14TokSession *sess, int tid) {
+    CetrisPqHandle *pq = sess->pq;
+    const CetrisBpe *bpe = sess->bpe;
+    CetrisV13Arena *ar = sess->arena;
+    V12ThreadSlab *slab = &ar->slabs[tid];
+
+    if (!sess->bpe_ctx_inited[tid]) {
+        cetris_bpe_thread_ctx_init(bpe, tid, &sess->bpe_ctxs[tid]);
+        sess->bpe_ctx_inited[tid] = 1;
+    }
+
+    /* Phase A: Parallel Snappy decompression + doc slice extraction */
+    for (;;) {
+        int32_t p = __atomic_fetch_add(&sess->next_page, 1, __ATOMIC_RELAXED);
+        if (p >= sess->p1) break;
+        if (__atomic_load_n(&sess->error, __ATOMIC_RELAXED) != 0) break;
+
+        int32_t rel = p - sess->p0;
+        const PageDesc *pd = &pq->pages[p];
+        int32_t take = pq->page_row_limit[p];
+        V13DecompBuf *db = &ar->pbufs[rel];
+        size_t need_cap = (size_t)pd->uncomp_size + 64;
+        if (need_cap > db->cap) {
+            size_t ncap = need_cap + (need_cap >> 3);
+            uint8_t *nb = (uint8_t *)realloc(db->buf, ncap);
+            if (!nb) { __atomic_store_n(&sess->error, -201, __ATOMIC_RELAXED); break; }
+            db->buf = nb;
+            db->cap = ncap;
+        }
+
+        size_t ulen = 0;
+        const uint8_t *src = pq->file_base + pd->data_offset;
+        const uint8_t *payload = NULL;
+        size_t plen = 0;
+
+        if (pd->page_type == 0) {
+            if (snappy_decompress(src, (size_t)pd->comp_size, db->buf, (size_t)pd->uncomp_size, &ulen) != 0 || ulen < 4) {
+                __atomic_store_n(&sess->error, -202, __ATOMIC_RELAXED);
+                break;
+            }
+            uint32_t dlen;
+            memcpy(&dlen, db->buf, 4);
+            if (4 + (size_t)dlen > ulen) { __atomic_store_n(&sess->error, -203, __ATOMIC_RELAXED); break; }
+            payload = db->buf + 4 + dlen;
+            plen = ulen - 4 - dlen;
+        } else if (pd->page_type == 3) {
+            size_t lvl_bytes = (size_t)pd->def_len_v2 + (size_t)pd->rep_len_v2;
+            size_t comp_val_len = (size_t)pd->comp_size - lvl_bytes;
+            size_t uncomp_val_len = (size_t)pd->uncomp_size - lvl_bytes;
+            if (pd->is_comp_v2) {
+                if (snappy_decompress(src + lvl_bytes, comp_val_len, db->buf, uncomp_val_len, &ulen) != 0) {
+                    __atomic_store_n(&sess->error, -204, __ATOMIC_RELAXED);
+                    break;
+                }
+            } else {
+                memcpy(db->buf, src + lvl_bytes, uncomp_val_len);
+                ulen = uncomp_val_len;
+            }
+            payload = db->buf;
+            plen = ulen;
+        } else {
+            __atomic_store_n(&sess->error, -205, __ATOMIC_RELAXED);
+            break;
+        }
+
+        V13DocSlice *dst = ar->docs + ar->page_doc_base[rel];
+        if (pd->encoding == 0) {
+            size_t cur = 0;
+            for (int32_t i = 0; i < take; i++) {
+                if (cur + 4 > plen) { __atomic_store_n(&sess->error, -206, __ATOMIC_RELAXED); break; }
+                uint32_t slen;
+                memcpy(&slen, payload + cur, 4);
+                cur += 4;
+                if (cur + slen > plen) { __atomic_store_n(&sess->error, -207, __ATOMIC_RELAXED); break; }
+                if (slen == 0) {
+                    dst[i].ptr = NULL;
+                    dst[i].len = 0;
+                } else {
+                    dst[i].ptr = payload + cur;
+                    dst[i].len = slen;
+                    cur += slen;
+                }
+            }
+        } else if (pd->encoding == 2 || pd->encoding == 8) {
+            if (pd->num_values > slab->dict_idxs_cap) {
+                slab->dict_idxs_cap = pd->num_values;
+                slab->dict_idxs = (uint32_t *)realloc(slab->dict_idxs, (size_t)slab->dict_idxs_cap * sizeof(uint32_t));
+                if (!slab->dict_idxs) { __atomic_store_n(&sess->error, -208, __ATOMIC_RELAXED); break; }
+            }
+            if (decode_rle_dict_indices(payload, plen, pd->num_values, slab->dict_idxs) != 0) {
+                __atomic_store_n(&sess->error, -209, __ATOMIC_RELAXED);
+                break;
+            }
+            for (int32_t i = 0; i < take; i++) {
+                uint32_t di = slab->dict_idxs[i];
+                if ((int32_t)di >= pq->dict_len) {
+                    __atomic_store_n(&sess->error, -210, __ATOMIC_RELAXED);
+                    break;
+                }
+                size_t dlen = pq->dict_slices[di].len;
+                dst[i].ptr = dlen ? pq->dict_slices[di].ptr : NULL;
+                dst[i].len = (uint32_t)dlen;
+            }
+        } else {
+            __atomic_store_n(&sess->error, -211, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+
+    pthread_barrier_wait(&sess->step_bar);
+
+    /* Phase B: Direct-emit 256-doc chunks straight into final int32 Arrow buffers */
+    if (sess->error == 0 && sess->num_chunks > 0) {
+        CetrisBpeThreadCtx *bctx = &sess->bpe_ctxs[tid];
+        const int append_eos = sess->append_eos;
+        const int truncate = sess->truncate;
+        const int32_t cap = sess->cap;
+        const int32_t eos_id = sess->eos_id;
+
+        for (;;) {
+            int32_t c = __atomic_fetch_add(&sess->next_chunk, 1, __ATOMIC_RELAXED);
+            if (c >= sess->num_chunks) break;
+            if (__atomic_load_n(&sess->error, __ATOMIC_RELAXED) != 0) break;
+
+            int64_t d0 = (int64_t)c * V14_CHUNK_DOCS;
+            int64_t d1 = d0 + V14_CHUNK_DOCS;
+            if (d1 > sess->group_docs) d1 = sess->group_docs;
+            int32_t nr = (int32_t)(d1 - d0);
+
+            size_t raw_bytes = 0;
+            for (int32_t i = 0; i < nr; i++) {
+                const V13DocSlice sl = ar->docs[d0 + i];
+                if (sl.ptr && sl.len > 0) raw_bytes += (size_t)sl.len;
+            }
+            if (raw_bytes == 0) continue;
+
+            /* Demand-paged virtual reserve: zero reallocs, zero unused physical page faults */
+            size_t tok_cap = raw_bytes + (size_t)nr + 65536u;
+            uint32_t *toks = (uint32_t *)malloc(tok_cap * sizeof(uint32_t));
+            int32_t *offs = (int32_t *)malloc(((size_t)nr + 1u) * sizeof(int32_t));
+            if (!toks || !offs) {
+                free(toks);
+                free(offs);
+                __atomic_store_n(&sess->error, -213, __ATOMIC_RELAXED);
+                break;
+            }
+
+            size_t tok_len = 0;
+            int32_t kept = 0;
+            offs[0] = 0;
+            int chunk_err = 0;
+
+            for (int32_t i = 0; i < nr; i++) {
+                const V13DocSlice sl = ar->docs[d0 + i];
+                if (!sl.ptr || sl.len == 0) continue;
+                size_t before = tok_len;
+                cetris_bpe_encode_doc_ctx(bpe, sl.ptr, (size_t)sl.len, bctx, &toks, &tok_len, &tok_cap);
+                int32_t raw_len = (int32_t)(tok_len - before);
+                if (!append_eos && raw_len == 0) {
+                    tok_len = before;
+                    continue;
+                }
+                if (truncate && raw_len > cap) {
+                    tok_len = before + (size_t)cap;
+                }
+                if (append_eos) {
+                    if (__builtin_expect(tok_len >= tok_cap, 0)) {
+                        size_t ncap = tok_cap + (tok_cap >> 1) + 4096u;
+                        uint32_t *ntoks = (uint32_t *)realloc(toks, ncap * sizeof(uint32_t));
+                        if (!ntoks) { chunk_err = -214; break; }
+                        toks = ntoks;
+                        tok_cap = ncap;
+                    }
+                    toks[tok_len++] = (uint32_t)eos_id;
+                }
+                if (__builtin_expect(tok_len > 0x7fffffffULL, 0)) {
+                    chunk_err = -215;
+                    break;
+                }
+                offs[++kept] = (int32_t)tok_len;
+            }
+
+            if (chunk_err != 0) {
+                free(toks);
+                free(offs);
+                __atomic_store_n(&sess->error, chunk_err, __ATOMIC_RELAXED);
+                break;
+            }
+            if (kept == 0) {
+                free(toks);
+                free(offs);
+                continue;
+            }
+
+            CetrisTokChunk *dst_ch = &sess->group_chunks[c];
+            dst_ch->values = (int32_t *)toks;
+            dst_ch->offsets = offs;
+            dst_ch->n_rows = kept;
+            dst_ch->n_tokens = (int64_t)tok_len;
+        }
+    }
+}
+
+static void *v14_tok_worker_main(void *arg) {
+    V14TokWorkerArg *wa = (V14TokWorkerArg *)arg;
+    V14TokSession *sess = wa->sess;
+    for (;;) {
+        pthread_barrier_wait(&sess->start_bar);
+        if (sess->shutdown) break;
+        v14_tok_execute_group(sess, wa->tid);
+        pthread_barrier_wait(&sess->done_bar);
+    }
+    return NULL;
+}
+
+void cetris_v14_free_ptr(void *p) {
+    free(p);
+}
+
+int cetris_v14_tokenize_unpacked_mt(
+    CetrisPqHandle  *pq,
+    const CetrisBpe *bpe,
+    int32_t          eos_id,
+    int32_t          append_eos,
+    int32_t          truncate,
+    int32_t          cap,
+    int32_t          num_threads,
+    int32_t          group_pages,
+    CetrisTokResult *out
+) {
+    if (!pq || !bpe || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    int32_t total_pages = pq->num_pages;
+    if (total_pages <= 0) return 0;
+
+    int nt = num_threads < 1 ? 1 : (num_threads > 32 ? 32 : num_threads);
+    int32_t gp;
+    if (group_pages > 0) {
+        gp = group_pages;
+    } else {
+        int32_t n_groups = (total_pages + 24) / 25;
+        if (n_groups < 1) n_groups = 1;
+        gp = (total_pages + n_groups - 1) / n_groups;
+    }
+
+    size_t out_cap = 512;
+    CetrisTokChunk *chunks = (CetrisTokChunk *)malloc(out_cap * sizeof(CetrisTokChunk));
+    if (!chunks) return -2;
+
+    V14TokSession *sess = (V14TokSession *)calloc(1, sizeof(V14TokSession));
+    if (!sess) { free(chunks); return -3; }
+
+    sess->pq = pq;
+    sess->bpe = bpe;
+    sess->arena = &g_v13_arena;
+    sess->nt = nt;
+    sess->eos_id = eos_id;
+    sess->append_eos = append_eos ? 1 : 0;
+    sess->truncate = truncate ? 1 : 0;
+    sess->cap = cap;
+
+    pthread_barrier_init(&sess->start_bar, NULL, (unsigned)nt);
+    pthread_barrier_init(&sess->step_bar, NULL, (unsigned)nt);
+    pthread_barrier_init(&sess->done_bar, NULL, (unsigned)nt);
+    for (int t = 0; t < nt; t++) {
+        sess->wargs[t].tid = t;
+        sess->wargs[t].sess = sess;
+    }
+    for (int t = 1; t < nt; t++) {
+        pthread_create(&sess->threads[t], NULL, v14_tok_worker_main, &sess->wargs[t]);
+    }
+
+    int err = 0;
+    int32_t out_n = 0;
+    int64_t tot_rows = 0;
+    int64_t tot_toks = 0;
+    CetrisV13Arena *ar = sess->arena;
+
+    for (int32_t p0 = 0; p0 < total_pages; p0 += gp) {
+        int32_t p1 = p0 + gp;
+        if (p1 > total_pages) p1 = total_pages;
+        int32_t np = p1 - p0;
+
+        if ((size_t)np > ar->pbufs_cap) {
+            size_t old_cap = ar->pbufs_cap;
+            V13DecompBuf *nb = (V13DecompBuf *)realloc(ar->pbufs, (size_t)np * sizeof(V13DecompBuf));
+            if (!nb) { err = -220; break; }
+            memset(nb + old_cap, 0, ((size_t)np - old_cap) * sizeof(V13DecompBuf));
+            ar->pbufs = nb;
+            ar->pbufs_cap = (size_t)np;
+        }
+        if (v12_ensure_buf((void **)&ar->page_doc_base, &ar->page_doc_base_cap, (size_t)np, sizeof(int64_t), 0) != 0) {
+            err = -221; break;
+        }
+        int64_t gdocs = 0;
+        for (int32_t p = p0; p < p1; p++) {
+            ar->page_doc_base[p - p0] = gdocs;
+            gdocs += (int64_t)pq->page_row_limit[p];
+        }
+        int32_t nchunks = (int32_t)((gdocs + V14_CHUNK_DOCS - 1) / V14_CHUNK_DOCS);
+        if (gdocs > 0 && v12_ensure_buf((void **)&ar->docs, &ar->docs_cap, (size_t)gdocs, sizeof(V13DocSlice), 0) != 0) {
+            err = -222; break;
+        }
+        if (nchunks > 0 && v12_ensure_buf((void **)&sess->group_chunks, &sess->group_chunks_cap, (size_t)nchunks, sizeof(CetrisTokChunk), 0) != 0) {
+            err = -223; break;
+        }
+        if (nchunks > 0) {
+            memset(sess->group_chunks, 0, (size_t)nchunks * sizeof(CetrisTokChunk));
+        }
+
+        sess->p0 = p0;
+        sess->p1 = p1;
+        sess->group_docs = gdocs;
+        sess->num_chunks = nchunks;
+        sess->next_page = p0;
+        sess->next_chunk = 0;
+        sess->error = 0;
+
+        if (nt > 1) {
+            pthread_barrier_wait(&sess->start_bar);
+            v14_tok_execute_group(sess, 0);
+            pthread_barrier_wait(&sess->done_bar);
+        } else {
+            v14_tok_execute_group(sess, 0);
+        }
+
+        if (sess->error != 0) {
+            for (int32_t c = 0; c < nchunks; c++) {
+                free(sess->group_chunks[c].values);
+                free(sess->group_chunks[c].offsets);
+            }
+            err = sess->error;
+            break;
+        }
+
+        if ((size_t)(out_n + nchunks) > out_cap) {
+            size_t ncap = out_cap * 2;
+            while (ncap < (size_t)(out_n + nchunks)) ncap *= 2;
+            CetrisTokChunk *nc = (CetrisTokChunk *)realloc(chunks, ncap * sizeof(CetrisTokChunk));
+            if (!nc) {
+                for (int32_t c = 0; c < nchunks; c++) {
+                    free(sess->group_chunks[c].values);
+                    free(sess->group_chunks[c].offsets);
+                }
+                err = -224;
+                break;
+            }
+            chunks = nc;
+            out_cap = ncap;
+        }
+        for (int32_t c = 0; c < nchunks; c++) {
+            if (sess->group_chunks[c].n_rows > 0) {
+                chunks[out_n++] = sess->group_chunks[c];
+                tot_rows += sess->group_chunks[c].n_rows;
+                tot_toks += sess->group_chunks[c].n_tokens;
+            }
+        }
+    }
+
+    if (nt > 1) {
+        sess->shutdown = 1;
+        pthread_barrier_wait(&sess->start_bar);
+        for (int t = 1; t < nt; t++) pthread_join(sess->threads[t], NULL);
+    }
+    pthread_barrier_destroy(&sess->start_bar);
+    pthread_barrier_destroy(&sess->step_bar);
+    pthread_barrier_destroy(&sess->done_bar);
+    for (int t = 0; t < nt; t++) {
+        if (sess->bpe_ctx_inited[t]) cetris_bpe_thread_ctx_fini(&sess->bpe_ctxs[t]);
+    }
+    free(sess->group_chunks);
+    free(sess);
+
+    if (err != 0) {
+        for (int32_t i = 0; i < out_n; i++) {
+            free(chunks[i].values);
+            free(chunks[i].offsets);
+        }
+        free(chunks);
+        return err;
+    }
+
+    out->chunks = chunks;
+    out->num_chunks = out_n;
+    out->total_rows = tot_rows;
+    out->total_tokens = tot_toks;
+    return 0;
 }
 
 #endif

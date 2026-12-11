@@ -413,6 +413,33 @@ def tokenize_dataset(
     if (
         config.mode == "text"
         and not config.train_on_completions_only
+        and config.tokenizer_backend == "hf"
+        and getattr(dataset, "_cetris_parquet_path", None) is not None
+    ):
+        from halo.data.pipeline.cetris.cetris_py import run_cetris_direct_tokenization
+        workers = resolve_map_num_proc(config.num_proc)
+        cetris_out = run_cetris_direct_tokenization(dataset, tokenizer, config, split_name, num_proc=workers)
+        if cetris_out is not None:
+            tokenized, original_len = cetris_out
+            filtered_len = len(tokenized)
+            if original_len > 0 and filtered_len == 0:
+                raise ValueError(
+                    f"Every example in the '{split_name}' split was dropped during tokenization "
+                    f"({original_len} → 0). The usual cause is a wrong field name (check conversation_field / text_field) "
+                    f"or an assistant_message_template that does not match the rendered assistant turn, not max_length={config.max_length}. "
+                    f"Inspect one raw example against the config."
+                )
+            report_rejected_rows(
+                original_len, filtered_len, f"tokenization of '{split_name}' (rows over max_length={config.max_length})"
+            )
+            return tokenized
+    if hasattr(dataset, "_materialize"):
+        dataset = dataset._materialize()
+    if hasattr(tokenizer, "_materialize"):
+        tokenizer = tokenizer._materialize()
+    if (
+        config.mode == "text"
+        and not config.train_on_completions_only
         and getattr(tokenizer, "backend_tokenizer", None) is not None
     ):
         return _tokenize_text_fast(dataset, tokenizer, config, split_name)

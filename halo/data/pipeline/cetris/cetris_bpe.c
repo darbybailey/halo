@@ -45,6 +45,13 @@
 
 #define UCAT_BYTES 557056u
 
+#if !defined(CETRIS_TU_BUILD) && !defined(CETRIS_TU_HOT) && !defined(CETRIS_TU_GEMMA)
+#define CETRIS_TU_BUILD 1
+#define CETRIS_TU_HOT 1
+#define CETRIS_TU_GEMMA 1
+#define CETRIS_LEGACY 1
+#endif
+
 typedef struct {
     uint64_t key;
     uint32_t rank;
@@ -299,6 +306,18 @@ static inline int lookup_merge(const CetrisBpe *bpe, uint32_t left, uint32_t rig
     }
 }
 
+static inline void free_gemma_scratch(GemmaScratch *gs) {
+    if (!gs) return;
+    free(gs->ids);
+    free(gs->prev);
+    free(gs->next);
+    free(gs->alive);
+    free(gs->ver);
+    free(gs->heap);
+    free(gs);
+}
+
+#ifdef CETRIS_TU_BUILD
 int64_t cetris_bpe_build_bin(
     const char *out_path,
     const uint32_t *byte_to_id,
@@ -690,16 +709,7 @@ uint32_t cetris_bpe_vocab_size(const CetrisBpe *bpe) {
     return bpe ? bpe->vocab_size : 0u;
 }
 
-static void free_gemma_scratch(GemmaScratch *gs) {
-    if (!gs) return;
-    free(gs->ids);
-    free(gs->prev);
-    free(gs->next);
-    free(gs->alive);
-    free(gs->ver);
-    free(gs->heap);
-    free(gs);
-}
+/* free_gemma_scratch hoisted as static inline above */
 
 void cetris_bpe_close(CetrisBpe *bpe) {
     if (!bpe) return;
@@ -718,6 +728,8 @@ void cetris_bpe_close(CetrisBpe *bpe) {
     if (bpe->map_base) munmap(bpe->map_base, bpe->map_size);
     free(bpe);
 }
+void cetris_bpe_free(void *p) { free(p); }
+#endif /* CETRIS_TU_BUILD */
 
 static inline uint32_t decode_utf8(const uint8_t *s, size_t len, size_t *step) {
     uint8_t c0 = s[0];
@@ -830,6 +842,7 @@ typedef struct {
     uint64_t bpe_runs;
 } BpeStats;
 
+#ifdef CETRIS_TU_HOT
 static void encode_piece_slow(const CetrisBpe *bpe, const uint8_t *s, size_t n,
                               U32Vec *out, PieceCacheEntry *pe, uint32_t ph) {
     if (bpe->ignore_merges && n > 11) {
@@ -1356,6 +1369,9 @@ static inline size_t next_o200k_piece(const uint8_t *ucat, const uint8_t *s, siz
     return st0;
 }
 
+#endif /* CETRIS_TU_HOT (part 1) */
+
+#ifdef CETRIS_TU_GEMMA
 /* ==================== Pretokenizer 3: Gemma 4 (Zero-Rehash O(N log N) Heap BPE) ==================== */
 static inline void gemma_scratch_ensure(GemmaScratch *gs, size_t need) {
     if (__builtin_expect(need > gs->cap, 0)) {
@@ -1595,7 +1611,7 @@ static inline uint64_t swar_has_byte(uint64_t w, uint8_t b) {
     return (z - 0x0101010101010101ULL) & ~z & 0x8080808080808080ULL;
 }
 
-static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t len,
+void cetris_encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t len,
                                   U32Vec *out, GemmaPcacheEntry *gpcache, GemmaScratch *gs, BpeStats *st) {
     /* Lossless SWAR barrier split:
      *  - '\t': 0 merges cross in EITHER direction (non-\t -> \t* = 0, *\t -> non-\t = 0)
@@ -1664,12 +1680,18 @@ static void encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
     }
 }
 
+#endif /* CETRIS_TU_GEMMA */
+
+#ifdef CETRIS_TU_HOT
+extern void cetris_encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t len,
+                                         U32Vec *out, GemmaPcacheEntry *gpcache, GemmaScratch *gs, BpeStats *st);
+
 static void encode_segment(const CetrisBpe *bpe, const uint8_t *s, size_t len,
                            U32Vec *out, PieceCacheEntry *pcache, GemmaPcacheEntry *gpcache, GemmaScratch *gs, BpeStats *st) {
     size_t pos = 0;
     uint32_t mode = bpe->pretok_mode;
     if (mode == PRETOK_GEMMA4) {
-        encode_segment_gemma4(bpe, s, len, out, gpcache, gs, st);
+        cetris_encode_segment_gemma4(bpe, s, len, out, gpcache, gs, st);
         return;
     }
     if (mode == PRETOK_QWEN3) {
@@ -1905,6 +1927,9 @@ void cetris_bpe_encode_doc_ctx(const CetrisBpe *bpe, const uint8_t *s, size_t le
     *out_cap = v.cap;
 }
 
+#endif /* CETRIS_TU_HOT (part 2) */
+
+#ifdef CETRIS_LEGACY
 static inline double now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -2306,4 +2331,5 @@ void cetris_bpe_checksum(
     out_hash[1] = h1;
 }
 
-void cetris_bpe_free(void *p) { free(p); }
+#endif /* CETRIS_LEGACY */
+

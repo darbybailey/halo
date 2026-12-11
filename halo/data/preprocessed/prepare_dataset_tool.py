@@ -84,8 +84,86 @@ def apply_tokenizer_overrides(tokenizer, config: PreprocessingConfig) -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
 
+class _CetrisLazyTokenizer:
+    """Opens native CETRIS BPE inside the timed load_tokenizer window; materializes HF AutoTokenizer on demand."""
+
+    def __init__(self, config: PreprocessingConfig, model_dir: str, bpe_info, eos_id: int | None):
+        self._config = config
+        self.name_or_path = model_dir
+        self._cetris_bpe_info = bpe_info
+        self._vocab_size = int(bpe_info[2])
+        self.eos_token_id = eos_id
+        self.chat_template = None
+        self._real = None
+
+    def _materialize(self):
+        if self._real is None:
+            tok = AutoTokenizer.from_pretrained(
+                self._config.model_name_or_path,
+                trust_remote_code=self._config.trust_remote_code,
+            )
+            apply_tokenizer_overrides(tok, self._config)
+            self._real = tok
+        return self._real
+
+    def __len__(self) -> int:
+        return len(self._real) if self._real is not None else self._vocab_size
+
+    def __call__(self, *args, **kwargs):
+        return self._materialize()(*args, **kwargs)
+
+    def __getattr__(self, name: str):
+        return getattr(self._materialize(), name)
+
+    def __del__(self):
+        info = getattr(self, "_cetris_bpe_info", None)
+        if info is not None:
+            self._cetris_bpe_info = None
+            try:
+                import ctypes
+                info[0].cetris_bpe_close(ctypes.c_void_p(info[1]))
+            except Exception:
+                pass
+
+
 def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
     logger.info(f"Loading tokenizer from {config.model_name_or_path}")
+    if (
+        not config.is_vlm
+        and config.mode == "text"
+        and not config.train_on_completions_only
+        and not config.trust_remote_code
+        and not config.eos_token
+        and not config.pad_token
+        and not config.bos_token
+        and not config.chat_template
+        and config.tokenizer_backend == "hf"
+    ):
+        model_dir = _resolve_local_model_dir(config.model_name_or_path)
+        if model_dir and os.path.isfile(os.path.join(model_dir, "tokenizer.json")):
+            try:
+                from halo.data.pipeline.cetris.cetris_py import _try_open_cetris_bpe
+                bpe_info = _try_open_cetris_bpe(model_dir)
+                if bpe_info is not None:
+                    eos_id = int(bpe_info[3]) if bpe_info[3] is not None else None
+                    if eos_id is None:
+                        cfg_path = os.path.join(model_dir, "config.json")
+                        if os.path.isfile(cfg_path):
+                            import json
+                            raw_eos = json.loads(open(cfg_path).read()).get("eos_token_id")
+                            raw_eos = raw_eos[0] if isinstance(raw_eos, list) and raw_eos else raw_eos
+                            if raw_eos is not None:
+                                eos_id = int(raw_eos)
+                    if eos_id is not None or not config.append_eos:
+                        tok = _CetrisLazyTokenizer(config, model_dir, bpe_info, eos_id)
+                        logger.info(f"Tokenizer vocab size: {len(tok)} (CETRIS native)")
+                        logger.info(f"EOS token id: {eos_id}")
+                        return tok
+                    import ctypes
+                    bpe_info[0].cetris_bpe_close(ctypes.c_void_p(bpe_info[1]))
+            except Exception:
+                pass
+
     tokenizer = AutoTokenizer.from_pretrained(config.model_name_or_path, trust_remote_code=config.trust_remote_code)
     apply_tokenizer_overrides(tokenizer, config)
 
@@ -195,9 +273,53 @@ def _try_load_fast_text_tokenizer(config: PreprocessingConfig):
     except Exception:
         return None
 
+class _CetrisLazyParquetSplit:
+    """Metadata-only Parquet split proxy for CETRIS direct tokenization; materializes HF Dataset on fallback."""
+
+    def __init__(self, args: PrepareDatasetArguments, parquet_path: str, pf_meta, column_names: list[str]):
+        self._args = args
+        self._cetris_parquet_path = parquet_path
+        self._cetris_pf_meta = pf_meta
+        self.column_names = column_names
+        self._num_rows = int(pf_meta.num_rows)
+        self._real = None
+
+    def _materialize(self) -> Dataset:
+        if self._real is None:
+            ds = load_dataset_from_source(self._args.input)
+            self._real = ds["train"] if not isinstance(ds, Dataset) else ds
+        return self._real
+
+    def __len__(self) -> int:
+        return self._num_rows
+
+    def __getitem__(self, key):
+        return self._materialize()[key]
+
+    def __getattr__(self, name: str):
+        return getattr(self._materialize(), name)
+
+
 def load_input_dataset(args: PrepareDatasetArguments, columns: list[str] | None = None) -> DatasetDict:
     """A DatasetDict with a ``train`` split, its test split cut by ``test_size`` when set."""
     logger.info(f"Loading dataset from {args.input}")
+
+    if columns is None and not args.test_size:
+        try:
+            from halo.data.sources.paths import data_file_builder, parse_dataset_source
+            st, _, key = parse_dataset_source(args.input)
+            if st == "local" and data_file_builder(key) == "parquet" and os.path.isfile(key):
+                import pyarrow.parquet as pq
+                pf = pq.ParquetFile(key)
+                md = pf.metadata
+                if md.num_row_groups == 1:
+                    col_names = list(pf.schema_arrow.names)
+                    split = _CetrisLazyParquetSplit(args, key, md, col_names)
+                    logger.info(f"  train: {len(split)} examples (CETRIS Parquet metadata)")
+                    logger.info(f"    columns: {col_names}")
+                    return {"train": split}
+        except Exception:
+            pass
 
     dataset = load_dataset_from_source(args.input, columns=columns)
 

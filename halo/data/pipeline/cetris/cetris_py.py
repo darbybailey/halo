@@ -280,17 +280,27 @@ class _CetrisPackedBufOwner:
             self._vals = self._offs = self._slens = self._soffs = 0
 
 
+class _CetrisTokSlab(ctypes.Structure):
+    _fields_ = [
+        ("values", ctypes.c_void_p),
+        ("offsets", ctypes.c_void_p),
+    ]
+
+
 class _CetrisTokChunk(ctypes.Structure):
     _fields_ = [
         ("values", ctypes.c_void_p),
         ("offsets", ctypes.c_void_p),
         ("n_rows", ctypes.c_int64),
         ("n_tokens", ctypes.c_int64),
+        ("slab_idx", ctypes.c_int32),
     ]
 
 
 class _CetrisTokResult(ctypes.Structure):
     _fields_ = [
+        ("slabs", ctypes.POINTER(_CetrisTokSlab)),
+        ("num_slabs", ctypes.c_int32),
         ("chunks", ctypes.POINTER(_CetrisTokChunk)),
         ("num_chunks", ctypes.c_int32),
         ("total_rows", ctypes.c_int64),
@@ -322,7 +332,7 @@ def _load_bpe_lib() -> ctypes.CDLL:
         return _BPE_LIB
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
     pq_src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_engine_v14_1_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_engine_v14_2_{os.getuid()}.so"
     latest_mtime = max(bpe_src.stat().st_mtime, pq_src.stat().st_mtime)
     if not so_path.exists() or so_path.stat().st_mtime < latest_mtime:
         pid = os.getpid()
@@ -1668,6 +1678,7 @@ def run_cetris_direct_tokenization(
     if rc != 0:
         return None
 
+    n_slabs = int(tok_res.num_slabs)
     n_chunks = int(tok_res.num_chunks)
     total_rows = int(tok_res.total_rows)
     total_tokens = int(tok_res.total_tokens)
@@ -1676,13 +1687,17 @@ def run_cetris_direct_tokenization(
     id_chunks = []
     mask_chunks = []
     try:
+        slab_owners = [
+            _CetrisTokChunkOwner(bpe_lib, int(tok_res.slabs[t].values or 0), int(tok_res.slabs[t].offsets or 0))
+            for t in range(n_slabs)
+        ]
         for i in range(n_chunks):
             ch = tok_res.chunks[i]
             v_ptr = int(ch.values)
             o_ptr = int(ch.offsets)
             nr = int(ch.n_rows)
             nt = int(ch.n_tokens)
-            owner = _CetrisTokChunkOwner(bpe_lib, v_ptr, o_ptr)
+            owner = slab_owners[int(ch.slab_idx)]
             offs_buf = pa.foreign_buffer(o_ptr, (nr + 1) * 4, base=owner)
             vals_buf = pa.foreign_buffer(v_ptr, max(nt, 1) * 4, base=owner)
             vals_arr = pa.Array.from_buffers(pa.int32(), nt, [None, vals_buf])
@@ -1691,6 +1706,8 @@ def run_cetris_direct_tokenization(
                 m_vals = pa.array(np.ones(nt, dtype=np.int8))
                 mask_chunks.append(pa.Array.from_buffers(list_i8, nr, [None, offs_buf], children=[m_vals]))
     finally:
+        if tok_res.slabs:
+            bpe_lib.cetris_v14_free_ptr(ctypes.cast(tok_res.slabs, ctypes.c_void_p))
         if tok_res.chunks:
             bpe_lib.cetris_v14_free_ptr(ctypes.cast(tok_res.chunks, ctypes.c_void_p))
 

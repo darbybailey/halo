@@ -126,30 +126,18 @@ def _tokenize_splits(
 ) -> dict[str, Dataset]:
     tokenize = tokenize_vlm_dataset if config.is_vlm else tokenize_dataset
     tokenized = {}
-    from halo.data.pipeline.cetris.cetris_py import tokenize_and_maybe_pack_cetris
-    from halo.data.pipeline.coordinated_map import get_local_world_size
-
     for split, split_data in splits.items():
         if split_data is None:
             continue
-        rows = None
-        if get_local_world_size() == 1:
-            rows = tokenize_and_maybe_pack_cetris(
-                split_data,
-                tokenizer_or_processor,
-                config,
-                num_threads=resolve_map_num_proc(config.num_proc),
+        rows = tokenize(split_data, tokenizer_or_processor, config, split, eos_token_ids=eos_token_ids)
+        if config.pack_sequences:
+            rows = coordinated_pack(
+                rows,
+                seq_length=config.max_length,
+                strategy=config.packing_strategy,
+                split=split,
+                num_proc=resolve_map_num_proc(config.num_proc),
             )
-        if rows is None:
-            rows = tokenize(split_data, tokenizer_or_processor, config, split, eos_token_ids=eos_token_ids)
-            if config.pack_sequences:
-                rows = coordinated_pack(
-                    rows,
-                    seq_length=config.max_length,
-                    strategy=config.packing_strategy,
-                    split=split,
-                    num_proc=resolve_map_num_proc(config.num_proc),
-                )
         tokenized[split] = rows
     return tokenized
 

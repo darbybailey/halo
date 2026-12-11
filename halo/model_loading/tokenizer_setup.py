@@ -9,7 +9,6 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from jinja2 import TemplateError
-from transformers import AutoProcessor, AutoTokenizer, PreTrainedModel, PreTrainedTokenizer, PreTrainedTokenizerBase
 from transformers.utils import cached_file
 
 from halo.model_loading.tokenizer_backend import resolve_tokenizer_backend
@@ -22,6 +21,7 @@ from halo.runtime.ranks import is_global_main_process
 if TYPE_CHECKING:
     # Annotation only: the entry scripts' argument layer sits above this package.
     from halo.configs.script_arguments import CommonScriptArguments
+    from transformers import PreTrainedModel, PreTrainedTokenizer, PreTrainedTokenizerBase
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,8 @@ def _holds_no_tokenizer(processing_class, path: str, revision: str | None) -> bo
     """transformers 5 builds a ``model_type``'s tokenizer class with no file behind it, a vocabulary of its special
     tokens alone."""
     tokenizer = resolve_tokenizer(processing_class)
+    from transformers import PreTrainedTokenizerBase
+
     if not isinstance(tokenizer, PreTrainedTokenizerBase) or len(tokenizer) > len(set(tokenizer.all_special_tokens)):
         return False
     lookup = {"_raise_exceptions_for_missing_entries": False, "_raise_exceptions_for_connection_errors": False}
@@ -58,6 +60,8 @@ def load_processing_class(path: str, *, trust_remote_code: bool = False, revisio
     rather than ship a resized model beside the checkpoint's stale tokenizer."""
     try:
         try:
+            from transformers import AutoProcessor
+
             processing_class = AutoProcessor.from_pretrained(
                 path, trust_remote_code=trust_remote_code, revision=revision
             )
@@ -65,6 +69,8 @@ def load_processing_class(path: str, *, trust_remote_code: bool = False, revisio
             # The two ways a repo reports no processor, the ordinary text-only path, hence info.
             if is_global_main_process():
                 logger.info(f"No processor at {path} ({type(e).__name__}: {e}); falling back to the tokenizer.")
+            from transformers import AutoTokenizer
+
             processing_class = AutoTokenizer.from_pretrained(
                 path, trust_remote_code=trust_remote_code, revision=revision
             )
@@ -94,6 +100,8 @@ def resolve_peft_processing_class(adapter_processor, base_processor, *, text_onl
     if text_only:
         chosen = adapter_processor or base_processor
         return None if chosen is None else resolve_tokenizer(chosen)
+    from transformers import PreTrainedTokenizerBase
+
     base_is_full = base_processor is not None and not isinstance(base_processor, PreTrainedTokenizerBase)
     adapter_is_full = adapter_processor is not None and not isinstance(adapter_processor, PreTrainedTokenizerBase)
     if base_is_full and not adapter_is_full:
@@ -381,6 +389,8 @@ def adopt_tokenizer_chat_template(processing_class) -> None:
     """Give a processor the chat template the run chose. A processor's ``chat_template`` is its own attribute, rendered
     and saved over the tokenizer's ``chat_template.jinja``, so a tokenizer-only set would train and export the
     original."""
+    from transformers import PreTrainedTokenizerBase
+
     if isinstance(processing_class, PreTrainedTokenizerBase):
         return
     tokenizer = resolve_tokenizer(processing_class)

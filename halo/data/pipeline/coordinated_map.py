@@ -22,7 +22,6 @@ from datasets import Dataset, DatasetDict, LargeList, List, load_from_disk
 from datasets import Image as ImageFeature
 from datasets import fingerprint as hf_fingerprint
 from multiprocess.reduction import ForkingPickler
-from trl.data_utils import _pack_bfd, _pack_wrapped
 
 from halo.data.pipeline.map_cache_key import (
     map_cache_file_name,
@@ -58,6 +57,8 @@ _PACK_BATCH_ROWS = inspect.signature(Dataset.map).parameters["batch_size"].defau
 def _pack_wrapped_with_document_lengths(examples: pa.Table, seq_length: int) -> pa.Table:
     """TRL's wrapped pack plus the ``seq_lengths`` its chunks lack: each row's pieces of the source documents, cut at
     document ends and at the chunk edge, summing to the row length."""
+    from trl.data_utils import _pack_wrapped
+
     packed = _pack_wrapped(examples, seq_length)
     document_ends = np.cumsum(pc.list_value_length(examples["input_ids"]).to_numpy(zero_copy_only=False))
     total = int(document_ends[-1]) if len(document_ends) else 0
@@ -71,9 +72,21 @@ def _pack_wrapped_with_document_lengths(examples: pa.Table, seq_length: int) -> 
     return packed.append_column("seq_lengths", lengths)
 
 
+def _pack_bfd_truncate(*args, **kwargs):
+    from trl.data_utils import _pack_bfd
+
+    return _pack_bfd(*args, on_seq_length_overflow="truncate", **kwargs)
+
+
+def _pack_bfd_split(*args, **kwargs):
+    from trl.data_utils import _pack_bfd
+
+    return _pack_bfd(*args, on_seq_length_overflow="split", **kwargs)
+
+
 _TRL_PACKERS = {
-    "bfd": functools.partial(_pack_bfd, on_seq_length_overflow="truncate"),
-    "bfd_split": functools.partial(_pack_bfd, on_seq_length_overflow="split"),
+    "bfd": _pack_bfd_truncate,
+    "bfd_split": _pack_bfd_split,
     "wrapped": _pack_wrapped_with_document_lengths,
 }
 

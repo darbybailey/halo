@@ -326,29 +326,78 @@ class _CetrisTokChunkOwner:
             self._offs = 0
 
 
+_BUILD_LIB: ctypes.CDLL | None = None
+
+
+def _load_build_lib() -> ctypes.CDLL:
+    global _BUILD_LIB
+    if _BUILD_LIB is not None:
+        return _BUILD_LIB
+    bpe_src = Path(__file__).with_name("cetris_bpe.c")
+    so_path = Path("/tmp") / f"libcetris_build_v14_3b_{os.getuid()}.so"
+    if not so_path.exists() or so_path.stat().st_mtime < bpe_src.stat().st_mtime:
+        tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
+        subprocess.run(
+            [
+                "gcc", "-O1", "-msse4.2", "-DCETRIS_TU_BUILD",
+                "-pthread", "-fPIC", "-pipe", "-shared",
+                str(bpe_src), "-o", str(tmp_so),
+            ],
+            check=True,
+        )
+        os.replace(tmp_so, so_path)
+    lib = ctypes.CDLL(str(so_path))
+    lib.cetris_bpe_build_bin_raw.restype = ctypes.c_int64
+    lib.cetris_bpe_build_bin_raw.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.c_uint32,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+    ]
+    _BUILD_LIB = lib
+    return lib
+
+
 def _load_bpe_lib() -> ctypes.CDLL:
     global _BPE_LIB
     if _BPE_LIB is not None:
         return _BPE_LIB
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
     pq_src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_engine_v14_2_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_engine_v14_3b_{os.getuid()}.so"
     latest_mtime = max(bpe_src.stat().st_mtime, pq_src.stat().st_mtime)
     if not so_path.exists() or so_path.stat().st_mtime < latest_mtime:
         pid = os.getpid()
         tmp_so = so_path.with_suffix(f".{pid}.tmp.so")
         objs = [
-            so_path.with_suffix(f".{pid}.bpe_build.o"),
-            so_path.with_suffix(f".{pid}.bpe_hot.o"),
+            so_path.with_suffix(f".{pid}.bpe_qwen.o"),
+            so_path.with_suffix(f".{pid}.bpe_o200k.o"),
             so_path.with_suffix(f".{pid}.bpe_gemma.o"),
-            so_path.with_suffix(f".{pid}.pq_hot.o"),
+            so_path.with_suffix(f".{pid}.pq_v13.o"),
+            so_path.with_suffix(f".{pid}.pq_v14.o"),
         ]
-        base = ["gcc", "-pthread", "-fPIC", "-pipe", "-c"]
+        hot = [
+            "gcc", "-O2", "-mavx2", "-msse4.2", "-mbmi", "-mbmi2",
+            "-mpopcnt", "-mlzcnt", "-mtune=native", "-pthread", "-fPIC", "-pipe", "-c",
+        ]
         cmds = [
-            base + ["-O1", "-DCETRIS_TU_BUILD", str(bpe_src), "-o", str(objs[0])],
-            base + ["-O2", "-march=native", "-DCETRIS_TU_HOT", str(bpe_src), "-o", str(objs[1])],
-            base + ["-O2", "-march=native", "-DCETRIS_TU_GEMMA", str(bpe_src), "-o", str(objs[2])],
-            base + ["-O2", "-march=native", "-DCETRIS_FUSED_BPE", str(pq_src), "-o", str(objs[3])],
+            hot + ["-DCETRIS_TU_QWEN", str(bpe_src), "-o", str(objs[0])],
+            hot + ["-DCETRIS_TU_O200K", str(bpe_src), "-o", str(objs[1])],
+            hot + ["-DCETRIS_TU_GEMMA", str(bpe_src), "-o", str(objs[2])],
+            hot + ["-DCETRIS_FUSED_BPE", "-DCETRIS_TU_PQ_V13", str(pq_src), "-o", str(objs[3])],
+            hot + ["-DCETRIS_FUSED_BPE", "-DCETRIS_TU_PQ_V14", str(pq_src), "-o", str(objs[4])],
         ]
         procs = [subprocess.Popen(c) for c in cmds]
         if any(p.wait() != 0 for p in procs):
@@ -357,7 +406,7 @@ def _load_bpe_lib() -> ctypes.CDLL:
                     os.unlink(_o)
                 except OSError:
                     pass
-            raise RuntimeError("CETRIS v14.1 4-way parallel gcc -c failed")
+            raise RuntimeError("CETRIS v14.3b 5-way parallel gcc -c failed")
         subprocess.run(
             ["gcc", "-pthread", "-shared", *[str(o) for o in objs], "-o", str(tmp_so)],
             check=True,
@@ -369,18 +418,38 @@ def _load_bpe_lib() -> ctypes.CDLL:
                 pass
         os.replace(tmp_so, so_path)
     lib = ctypes.CDLL(str(so_path))
-    lib.cetris_bpe_build_bin.restype = ctypes.c_int64
-    lib.cetris_bpe_build_bin.argtypes = [
-        ctypes.c_char_p,
-        ctypes.POINTER(ctypes.c_uint32), ctypes.c_char_p,
-        ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
-        ctypes.c_uint32, ctypes.c_uint32,
-        ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
-        ctypes.c_uint32, ctypes.c_uint32,
-        ctypes.c_char_p, ctypes.c_uint32, ctypes.c_uint32,
-        ctypes.c_uint32, ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_uint32),
-    ]
+    if hasattr(lib, 'cetris_bpe_build_bin'):
+        lib.cetris_bpe_build_bin.restype = ctypes.c_int64
+        lib.cetris_bpe_build_bin.argtypes = [
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_char_p, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        lib.cetris_bpe_build_bin_raw.restype = ctypes.c_int64
+        lib.cetris_bpe_build_bin_raw.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+        ]
     lib.cetris_bpe_open.restype = ctypes.c_void_p
     lib.cetris_bpe_open.argtypes = [ctypes.c_char_p]
     lib.cetris_bpe_vocab_size.restype = ctypes.c_uint32
@@ -537,8 +606,19 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
                     _bg_lib_box.append(_load_bpe_lib())
                 except BaseException as _exc:
                     _bg_lib_err.append(_exc)
+            _bg_build_box: list[ctypes.CDLL] = []
+            _bg_build_err: list[BaseException] = []
+
+            def _bg_load_build() -> None:
+                try:
+                    _bg_build_box.append(_load_build_lib())
+                except BaseException as exc:
+                    _bg_build_err.append(exc)
+
             _bg_lib_thread = threading.Thread(target=_bg_compile_lib)
             _bg_lib_thread.start()
+            _bg_build_thread = threading.Thread(target=_bg_load_build, daemon=True)
+            _bg_build_thread.start()
             try:
                 try:
                     import orjson as _orjson
@@ -598,75 +678,29 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
                     Path(unsup_path).touch()
                     return None
 
+                import itertools
                 vocab = model["vocab"]
                 merges = model["merges"]
                 ignore_merges = 1 if model.get("ignore_merges", False) else 0
 
+                n_vocab = len(vocab)
+                vocab_raw = ("\x00".join(vocab.keys()) + "\x00").encode("utf-8") if n_vocab else b""
+                vocab_ids_in = np.fromiter(vocab.values(), dtype=np.uint32, count=n_vocab)
+
                 n_merges = len(merges)
-                if n_merges > 0:
-                    v_get = vocab.__getitem__
-                    pairs = merges if isinstance(merges[0], list) else [m.split(" ") for m in merges]
-                    m_left = np.fromiter((v_get(a) for a, _ in pairs), dtype=np.uint32, count=n_merges)
-                    m_right = np.fromiter((v_get(b) for _, b in pairs), dtype=np.uint32, count=n_merges)
-                    m_out = np.fromiter((v_get(a + b) for a, b in pairs), dtype=np.uint32, count=n_merges)
+                if n_merges:
+                    if isinstance(merges[0], list):
+                        merge_raw = ("\x00".join(itertools.chain.from_iterable(merges)) + "\x00").encode("utf-8")
+                    else:
+                        merge_raw = ("\x00".join(p for m in merges for p in m.split(" ")) + "\x00").encode("utf-8")
                 else:
-                    m_left = np.empty(0, dtype=np.uint32)
-                    m_right = np.empty(0, dtype=np.uint32)
-                    m_out = np.empty(0, dtype=np.uint32)
+                    merge_raw = b""
 
-                bmp_ptr = ctypes.POINTER(ctypes.c_uint32)()
                 if pretok_mode == 3:
-                    if any(f"<0x{b:02X}>" not in vocab for b in range(256)):
-                        Path(unsup_path).touch()
-                        return None
-                    byte_to_id = np.array([vocab[f"<0x{b:02X}>"] for b in range(256)], dtype=np.uint32)
-                    bmp_to_id = np.full(65536, 0xFFFFFFFF, dtype=np.uint32)
-                    v_chunks, v_offs, v_ids = [], [0], []
-                    cur = 0
-                    for tok_str, tid in vocab.items():
-                        if len(tok_str) == 1:
-                            cp = ord(tok_str)
-                            if cp < 0x10000:
-                                bmp_to_id[cp] = tid
-                            else:
-                                raw = tok_str.encode("utf-8")
-                                v_chunks.append(raw)
-                                cur += len(raw)
-                                v_offs.append(cur)
-                                v_ids.append(tid)
-                        elif " " not in tok_str and not (tok_str.startswith("<0x") and tok_str.endswith(">") and len(tok_str) == 6):
-                            raw = tok_str.replace("\u2581", " ").encode("utf-8")
-                            if 2 <= len(raw) <= 11:
-                                v_chunks.append(raw)
-                                cur += len(raw)
-                                v_offs.append(cur)
-                                v_ids.append(tid)
-                    vocab_bytes = b"".join(v_chunks)
-                    vocab_offs = np.array(v_offs, dtype=np.uint32)
-                    vocab_ids = np.array(v_ids, dtype=np.uint32)
                     ucat_bytes = bytes(557056)
-                    ht_bits = 21 if len(merges) > 450000 else 20
+                    ht_bits = 21 if n_merges > 450000 else 20
                     direct_bits = 19
-                    bmp_ptr = bmp_to_id.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32))
                 else:
-                    bs = (
-                        list(range(ord("!"), ord("~") + 1))
-                        + list(range(ord("\xa1"), ord("\xac") + 1))
-                        + list(range(ord("\xae"), ord("\xff") + 1))
-                    )
-                    cs, n = bs[:], 0
-                    for b in range(256):
-                        if b not in bs:
-                            bs.append(b)
-                            cs.append(256 + n)
-                            n += 1
-                    byte_chars = [chr(c) for _, c in sorted(zip(bs, cs))]
-                    if any(ch not in vocab for ch in byte_chars):
-                        Path(unsup_path).touch()
-                        return None
-                    byte_to_id = np.array([vocab[ch] for ch in byte_chars], dtype=np.uint32)
-                    uni_to_byte = {chr(c): b for b, c in zip(bs, cs)}
-
                     ucat_path = f"/tmp/cetris_ucat_v2_{os.getuid()}.bin"
                     if os.path.isfile(ucat_path) and os.path.getsize(ucat_path) == 557056:
                         ucat_bytes = Path(ucat_path).read_bytes()
@@ -679,9 +713,7 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
                         }
                         _uc_cat = unicodedata.category
                         _cget = _cat_map.get
-                        # Fixed Unicode Stability Policy Hangul Syllables (0xAC00..0xD7A3, all Lo -> 3)
                         ucat[0xAC00 >> 1 : 0xD7A4 >> 1] = b"\x33" * ((0xD7A4 - 0xAC00) >> 1)
-                        # Scan all non-empty planes; skip 0xAC00..0xF8FF (Hangul+Surrogates+PUA) and empty Planes 3-13 & 15-16
                         for _lo, _hi in ((0x0000, 0xAC00), (0xD7A4, 0xD800), (0xF900, 0x34000), (0xE0000, 0xE0200)):
                             for cp in range(_lo, _hi):
                                 v = _cget(_uc_cat(chr(cp)), 0)
@@ -693,32 +725,15 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
                         tmp_u = f"{ucat_path}.{os.getpid()}.tmp"
                         Path(tmp_u).write_bytes(ucat_bytes)
                         os.replace(tmp_u, ucat_path)
-
-                    valid_cp = set(cs)
-                    tmap = {c: b for b, c in zip(bs, cs)}
-                    for _rb in range(256):
-                        if _rb not in valid_cp:
-                            tmap[_rb] = 0x100
-                    if ignore_merges:
-                        sel = [(s, tid) for s, tid in vocab.items() if len(s) >= 2]
-                    else:
-                        sel = [(s, tid) for s, tid in vocab.items() if 2 <= len(s) <= 11]
-                    vocab_bytes = "".join(s for s, _ in sel).translate(tmap).encode("latin1")
-                    n_sel = len(sel)
-                    v_lens = np.fromiter((len(s) for s, _ in sel), dtype=np.uint32, count=n_sel)
-                    vocab_offs = np.empty(n_sel + 1, dtype=np.uint32)
-                    vocab_offs[0] = 0
-                    np.cumsum(v_lens, dtype=np.uint32, out=vocab_offs[1:])
-                    vocab_ids = np.fromiter((tid for _, tid in sel), dtype=np.uint32, count=n_sel)
                     ht_bits = 20
-                    direct_bits = 18 if len(vocab) <= 160000 else 19
+                    direct_bits = 18 if n_vocab <= 160000 else 19
 
                 specials = sorted(added, key=lambda t: -len(t["content"]))
                 specials_raw = b"".join(
                     struct.pack("<II56s", sp["id"], len(sp["content"].encode("utf-8")), sp["content"].encode("utf-8"))
                     for sp in specials
                 )
-                vocab_size = len(vocab) + sum(1 for sp in added if sp["content"] not in vocab)
+                vocab_size = n_vocab + sum(1 for sp in added if sp["content"] not in vocab)
 
                 tc_path = os.path.join(model_dir, "tokenizer_config.json")
                 if os.path.isfile(tc_path):
@@ -742,25 +757,18 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
                             eos_id_meta = int(raw_eos)
 
                 tmp_bin = f"{bin_path}.{os.getpid()}.tmp"
-                _bg_lib_thread.join()
-                if _bg_lib_err:
-                    raise _bg_lib_err[0]
-                lib = _bg_lib_box[0]
-                nd = lib.cetris_bpe_build_bin(
+                _bg_build_thread.join()
+                if _bg_build_err:
+                    raise _bg_build_err[0]
+                build_lib = _bg_build_box[0]
+                nd = build_lib.cetris_bpe_build_bin_raw(
                     tmp_bin.encode("utf-8"),
-                    byte_to_id.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                    ucat_bytes,
-                    m_left.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                    m_right.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                    m_out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                    len(merges), ht_bits,
-                    vocab_bytes,
-                    vocab_offs.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                    vocab_ids.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
-                    len(vocab_ids), direct_bits,
+                    vocab_raw, len(vocab_raw),
+                    vocab_ids_in.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)), n_vocab,
+                    merge_raw, len(merge_raw), n_merges, ht_bits,
+                    ucat_bytes, direct_bits,
                     specials_raw, len(specials), vocab_size,
                     pretok_mode, ignore_merges,
-                    bmp_ptr,
                 )
                 if nd < 0:
                     if os.path.exists(tmp_bin):
@@ -770,7 +778,13 @@ def _try_open_cetris_bpe(model_dir: str) -> tuple[ctypes.CDLL, int, int, int | N
                 tmp_meta = f"{meta_path}.{os.getpid()}.tmp"
                 Path(tmp_meta).write_text(json.dumps({"eos_id": eos_id_meta, "vocab_size": vocab_size}))
                 os.replace(tmp_meta, meta_path)
+                _bg_lib_thread.join()
+                if _bg_lib_err:
+                    raise _bg_lib_err[0]
+                lib = _bg_lib_box[0]
             finally:
+                if _bg_build_thread.is_alive():
+                    _bg_build_thread.join()
                 if _bg_lib_thread.is_alive():
                     _bg_lib_thread.join()
         else:

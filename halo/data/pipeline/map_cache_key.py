@@ -14,7 +14,6 @@ from collections.abc import Callable
 from typing import Any
 
 from datasets import Dataset, DatasetDict, Features
-from transformers import ProcessorMixin
 
 from halo.data.pipeline import map_column_types
 from halo.log import warn_once
@@ -134,6 +133,14 @@ def _leaf_tokenizer_identity(val: Any) -> str | None:
     )
     source = _tokenizer_content_sig(val) or name_or_path
     return f"{type(val).__name__}:{source}:{vocab_size}:{length}:{_template_sig(getattr(val, 'chat_template', None))}:{specials}"
+
+
+def _is_processor_mixin(val: Any) -> bool:
+    if not any(cls.__name__ == "ProcessorMixin" for cls in type(val).__mro__):
+        return False
+    from transformers import ProcessorMixin
+
+    return _is_processor_mixin(val)
 
 
 def _tokenizer_identity(val: Any) -> str | None:

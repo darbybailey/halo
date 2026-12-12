@@ -1,5 +1,19 @@
 #ifdef __AVX2__
-#include <immintrin.h>
+typedef char          v32qi  __attribute__((vector_size(32)));
+typedef signed char   v32si8 __attribute__((vector_size(32)));
+typedef short         v16hi  __attribute__((vector_size(32)));
+static inline v32qi v32_set1(char c) {
+    return (v32qi){
+        c,c,c,c,c,c,c,c, c,c,c,c,c,c,c,c,
+        c,c,c,c,c,c,c,c, c,c,c,c,c,c,c,c
+    };
+}
+static inline v32si8 v32s_set1(signed char c) {
+    return (v32si8){
+        c,c,c,c,c,c,c,c, c,c,c,c,c,c,c,c,
+        c,c,c,c,c,c,c,c, c,c,c,c,c,c,c,c
+    };
+}
 #endif
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -34,9 +48,7 @@
 #define ENABLE_STATS 0
 #endif
 
-#if HASH_MODE == 1 && defined(__SSE4_2__)
-#include <nmmintrin.h>
-#endif
+/* v15.0: zero <nmmintrin.h> (uses direct __builtin_ia32_crc32*) */
 
 #define PRETOK_QWEN3  0u
 #define PRETOK_O200K  1u
@@ -45,11 +57,12 @@
 
 #define UCAT_BYTES 557056u
 
-#if !defined(CETRIS_TU_BUILD) && !defined(CETRIS_TU_QWEN) && !defined(CETRIS_TU_O200K) && !defined(CETRIS_TU_GEMMA)
+#if !defined(CETRIS_TU_BUILD) && !defined(CETRIS_TU_QWEN) && !defined(CETRIS_TU_O200K) && !defined(CETRIS_TU_GEMMA) && !defined(CETRIS_TU_CORE)
 #define CETRIS_TU_BUILD 1
 #define CETRIS_TU_QWEN 1
 #define CETRIS_TU_O200K 1
 #define CETRIS_TU_GEMMA 1
+#define CETRIS_TU_CORE 1
 #endif
 
 typedef struct {
@@ -185,16 +198,16 @@ static inline uint32_t hash_bytes32(const uint8_t *s, size_t n) {
     while (i + 8 <= n) {
         uint64_t w;
         memcpy(&w, s + i, 8);
-        h = _mm_crc32_u64(h, w);
+        h = __builtin_ia32_crc32di(h, w);
         i += 8;
     }
     if (i + 4 <= n) {
         uint32_t w;
         memcpy(&w, s + i, 4);
-        h = _mm_crc32_u32((uint32_t)h, w);
+        h = __builtin_ia32_crc32si((uint32_t)h, w);
         i += 4;
     }
-    while (i < n) h = _mm_crc32_u8((uint32_t)h, s[i++]);
+    while (i < n) h = __builtin_ia32_crc32qi((uint32_t)h, s[i++]);
     uint32_t h32 = (uint32_t)h;
     h32 ^= h32 >> 16;
     h32 *= 0x85ebca6bu;
@@ -960,6 +973,466 @@ int64_t cetris_bpe_build_bin_raw(
     return ret;
 }
 
+
+/* ============================================================================
+ * v15.0: Zero-allocation mmap C streaming tokenizer.json scanner & builder
+ * ============================================================================ */
+static inline const uint8_t *j_skip_ws(const uint8_t *p, const uint8_t *end) {
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    return p;
+}
+
+static inline int j_hex(uint8_t c) {
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'a' && c <= 'f') return (int)(c - 'a' + 10);
+    if (c >= 'A' && c <= 'F') return (int)(c - 'A' + 10);
+    return -1;
+}
+
+static inline const uint8_t *j_skip_str(const uint8_t *p, const uint8_t *end) {
+    if (p >= end || *p != '"') return NULL;
+    p++;
+    while (p < end) {
+        uint8_t c = *p++;
+        if (c == '"') return p;
+        if (c == '\\') {
+            if (p >= end) return NULL;
+            p++;
+        }
+    }
+    return NULL;
+}
+
+static const uint8_t *j_skip_val(const uint8_t *p, const uint8_t *end) {
+    p = j_skip_ws(p, end);
+    if (p >= end) return NULL;
+    uint8_t c = *p;
+    if (c == '"') return j_skip_str(p, end);
+    if (c == '{' || c == '[') {
+        int depth = 1;
+        p++;
+        while (p < end && depth > 0) {
+            uint8_t ch = *p++;
+            if (ch == '"') {
+                p = j_skip_str(p - 1, end);
+                if (!p) return NULL;
+            } else if (ch == '{' || ch == '[') {
+                depth++;
+            } else if (ch == '}' || ch == ']') {
+                depth--;
+            }
+        }
+        return (depth == 0) ? p : NULL;
+    }
+    while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+           *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
+        p++;
+    }
+    return p;
+}
+
+typedef struct {
+    uint8_t *buf;
+    size_t len;
+    size_t cap;
+} JBuf;
+
+static int jbuf_reserve(JBuf *jb, size_t extra) {
+    if (jb->len + extra <= jb->cap) return 0;
+    size_t ncap = jb->cap ? jb->cap * 2u : 65536u;
+    while (ncap < jb->len + extra) ncap *= 2u;
+    uint8_t *nb = (uint8_t *)realloc(jb->buf, ncap);
+    if (!nb) return -1;
+    jb->buf = nb;
+    jb->cap = ncap;
+    return 0;
+}
+
+static inline int jbuf_append(JBuf *jb, const void *src, size_t n) {
+    if (jbuf_reserve(jb, n) != 0) return -1;
+    memcpy(jb->buf + jb->len, src, n);
+    jb->len += n;
+    return 0;
+}
+
+static inline int jbuf_push(JBuf *jb, uint8_t b) {
+    if (jb->len >= jb->cap && jbuf_reserve(jb, 1) != 0) return -1;
+    jb->buf[jb->len++] = b;
+    return 0;
+}
+
+static const uint8_t *j_parse_str_into(const uint8_t *p, const uint8_t *end, JBuf *out, int *has_nul) {
+    if (p >= end || *p != '"') return NULL;
+    p++;
+    while (p < end) {
+        const uint8_t *start = p;
+        while (p < end && *p != '"' && *p != '\\') p++;
+        if (p > start) {
+            if (has_nul && memchr(start, 0, (size_t)(p - start))) *has_nul = 1;
+            if (jbuf_append(out, start, (size_t)(p - start)) != 0) return NULL;
+        }
+        if (p >= end) return NULL;
+        if (*p == '"') return p + 1;
+        p++; /* skip '\\' */
+        if (p >= end) return NULL;
+        uint8_t e = *p++;
+        uint8_t out_b;
+        switch (e) {
+            case '"':  out_b = '"';  break;
+            case '\\': out_b = '\\'; break;
+            case '/':  out_b = '/';  break;
+            case 'b':  out_b = '\b'; break;
+            case 'f':  out_b = '\f'; break;
+            case 'n':  out_b = '\n'; break;
+            case 'r':  out_b = '\r'; break;
+            case 't':  out_b = '\t'; break;
+            case 'u': {
+                if (p + 4 > end) return NULL;
+                int h0 = j_hex(p[0]), h1 = j_hex(p[1]), h2 = j_hex(p[2]), h3 = j_hex(p[3]);
+                if ((h0 | h1 | h2 | h3) < 0) return NULL;
+                uint32_t cp = (uint32_t)((h0 << 12) | (h1 << 8) | (h2 << 4) | h3);
+                p += 4;
+                if (cp >= 0xD800u && cp <= 0xDBFFu && p + 6 <= end && p[0] == '\\' && p[1] == 'u') {
+                    int l0 = j_hex(p[2]), l1 = j_hex(p[3]), l2 = j_hex(p[4]), l3 = j_hex(p[5]);
+                    if ((l0 | l1 | l2 | l3) >= 0) {
+                        uint32_t lo = (uint32_t)((l0 << 12) | (l1 << 8) | (l2 << 4) | l3);
+                        if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                            cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                            p += 6;
+                        }
+                    }
+                }
+                if (cp == 0u && has_nul) *has_nul = 1;
+                if (cp < 0x80u) {
+                    if (jbuf_push(out, (uint8_t)cp) != 0) return NULL;
+                } else if (cp < 0x800u) {
+                    uint8_t u2[2] = { (uint8_t)(0xC0u | (cp >> 6)), (uint8_t)(0x80u | (cp & 0x3Fu)) };
+                    if (jbuf_append(out, u2, 2) != 0) return NULL;
+                } else if (cp < 0x10000u) {
+                    uint8_t u3[3] = {
+                        (uint8_t)(0xE0u | (cp >> 12)),
+                        (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu)),
+                        (uint8_t)(0x80u | (cp & 0x3Fu))
+                    };
+                    if (jbuf_append(out, u3, 3) != 0) return NULL;
+                } else {
+                    uint8_t u4[4] = {
+                        (uint8_t)(0xF0u | (cp >> 18)),
+                        (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu)),
+                        (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu)),
+                        (uint8_t)(0x80u | (cp & 0x3Fu))
+                    };
+                    if (jbuf_append(out, u4, 4) != 0) return NULL;
+                }
+                continue;
+            }
+            default: return NULL;
+        }
+        if (jbuf_push(out, out_b) != 0) return NULL;
+    }
+    return NULL;
+}
+
+static inline int j_key_eq(const uint8_t *ks, const uint8_t *ke, const char *lit) {
+    size_t n = strlen(lit);
+    return (size_t)(ke - ks) == n + 2u && ks[0] == '"' && ke[-1] == '"' && memcmp(ks + 1, lit, n) == 0;
+}
+
+/* Extracts all non-vocab/non-merges JSON metadata + byte spans [v0, v1, m0, m1]. */
+int cetris_bpe_extract_json_meta(
+    const char *tok_json_path,
+    uint8_t **out_meta_buf,
+    size_t *out_meta_len,
+    uint64_t *out_ranges /* 4 x u64: vocab_start, vocab_end, merges_start, merges_end */
+) {
+    if (!tok_json_path || !out_meta_buf || !out_meta_len || !out_ranges) return -1;
+    *out_meta_buf = NULL;
+    *out_meta_len = 0;
+    out_ranges[0] = out_ranges[1] = out_ranges[2] = out_ranges[3] = 0;
+
+    int fd = open(tok_json_path, O_RDONLY);
+    if (fd < 0) return -2;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return -3; }
+    size_t fsz = (size_t)st.st_size;
+    const uint8_t *base = (const uint8_t *)mmap(NULL, fsz, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (base == MAP_FAILED) return -4;
+
+    const uint8_t *end = base + fsz;
+    const uint8_t *p = j_skip_ws(base, end);
+    if (p >= end || *p != '{') { munmap((void *)base, fsz); return -5; }
+    p++;
+
+    JBuf meta = { NULL, 0, 0 };
+    if (jbuf_push(&meta, '{') != 0) { munmap((void *)base, fsz); return -6; }
+    int first_top = 1;
+    int got_v = 0, got_m = 0;
+
+    while (1) {
+        p = j_skip_ws(p, end);
+        if (p >= end) goto fail;
+        if (*p == '}') { p++; break; }
+        if (!first_top) {
+            if (*p != ',') goto fail;
+            p = j_skip_ws(p + 1, end);
+            if (jbuf_push(&meta, ',') != 0) goto fail;
+        }
+        first_top = 0;
+        const uint8_t *ks = p;
+        const uint8_t *ke = j_skip_str(ks, end);
+        if (!ke) goto fail;
+        p = j_skip_ws(ke, end);
+        if (p >= end || *p != ':') goto fail;
+        p = j_skip_ws(p + 1, end);
+
+        if (j_key_eq(ks, ke, "model")) {
+            if (p >= end || *p != '{') goto fail;
+            p++;
+            if (jbuf_append(&meta, "\"model\":{", 9) != 0) goto fail;
+            int first_m = 1;
+            while (1) {
+                p = j_skip_ws(p, end);
+                if (p >= end) goto fail;
+                if (*p == '}') { p++; break; }
+                if (!first_m) {
+                    if (*p != ',') goto fail;
+                    p = j_skip_ws(p + 1, end);
+                    if (jbuf_push(&meta, ',') != 0) goto fail;
+                }
+                first_m = 0;
+                const uint8_t *mks = p;
+                const uint8_t *mke = j_skip_str(mks, end);
+                if (!mke) goto fail;
+                p = j_skip_ws(mke, end);
+                if (p >= end || *p != ':') goto fail;
+                p = j_skip_ws(p + 1, end);
+                const uint8_t *vs = p;
+                const uint8_t *ve = j_skip_val(vs, end);
+                if (!ve) goto fail;
+                p = ve;
+                if (j_key_eq(mks, mke, "vocab")) {
+                    out_ranges[0] = (uint64_t)(vs - base);
+                    out_ranges[1] = (uint64_t)(ve - base);
+                    got_v = 1;
+                    if (jbuf_append(&meta, "\"vocab\":{}", 10) != 0) goto fail;
+                } else if (j_key_eq(mks, mke, "merges")) {
+                    out_ranges[2] = (uint64_t)(vs - base);
+                    out_ranges[3] = (uint64_t)(ve - base);
+                    got_m = 1;
+                    if (jbuf_append(&meta, "\"merges\":[]", 11) != 0) goto fail;
+                } else {
+                    if (jbuf_append(&meta, mks, (size_t)(mke - mks)) != 0 ||
+                        jbuf_push(&meta, ':') != 0 ||
+                        jbuf_append(&meta, vs, (size_t)(ve - vs)) != 0) goto fail;
+                }
+            }
+            if (jbuf_push(&meta, '}') != 0) goto fail;
+        } else {
+            const uint8_t *vs = p;
+            const uint8_t *ve = j_skip_val(vs, end);
+            if (!ve) goto fail;
+            p = ve;
+            if (jbuf_append(&meta, ks, (size_t)(ke - ks)) != 0 ||
+                jbuf_push(&meta, ':') != 0 ||
+                jbuf_append(&meta, vs, (size_t)(ve - vs)) != 0) goto fail;
+        }
+    }
+    if (jbuf_push(&meta, '}') != 0) goto fail;
+    munmap((void *)base, fsz);
+    if (!got_v || !got_m) { free(meta.buf); return -7; }
+    *out_meta_buf = meta.buf;
+    *out_meta_len = meta.len;
+    return 0;
+
+fail:
+    free(meta.buf);
+    munmap((void *)base, fsz);
+    return -8;
+}
+
+void cetris_bpe_free_build_buf(void *p) { free(p); }
+
+int64_t cetris_bpe_build_bin_from_json(
+    const char *tok_json_path,
+    uint64_t v_start,
+    uint64_t v_end,
+    uint64_t m_start,
+    uint64_t m_end,
+    const char *out_path,
+    const uint8_t *ucat,
+    const void *specials_raw,
+    uint32_t n_special,
+    const uint8_t *eos_tok_utf8,
+    uint32_t eos_tok_len,
+    uint32_t pretok_mode,
+    uint32_t ignore_merges,
+    uint32_t *out_vocab_size,
+    int64_t *out_eos_id
+) {
+    if (!tok_json_path || !out_path || !ucat || !out_vocab_size || !out_eos_id) return -1;
+    *out_vocab_size = 0;
+    *out_eos_id = -1;
+
+    int fd = open(tok_json_path, O_RDONLY);
+    if (fd < 0) return -2;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return -3; }
+    size_t fsz = (size_t)st.st_size;
+    if (v_end > fsz || m_end > fsz || v_start >= v_end || m_start >= m_end) { close(fd); return -4; }
+    const uint8_t *base = (const uint8_t *)mmap(NULL, fsz, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (base == MAP_FAILED) return -5;
+
+    JBuf vbuf = { NULL, 0, 0 };
+    JBuf mbuf = { NULL, 0, 0 };
+    uint32_t vcap = 262144u;
+    uint32_t *vids = (uint32_t *)malloc((size_t)vcap * sizeof(uint32_t));
+    uint32_t n_vocab = 0, n_merges = 0;
+    int has_nul = 0;
+    int64_t ret = -6;
+
+    if (!vids || jbuf_reserve(&vbuf, (size_t)(v_end - v_start) + 64u) != 0 ||
+        jbuf_reserve(&mbuf, (size_t)(m_end - m_start) + 64u) != 0) {
+        goto done;
+    }
+
+    /* 1. Stream-parse "vocab": { "tok": id, ... } */
+    const uint8_t *p = j_skip_ws(base + v_start, base + v_end);
+    const uint8_t *vend = base + v_end;
+    if (p >= vend || *p != '{') { ret = -10; goto done; }
+    p++;
+    int first = 1;
+    while (1) {
+        p = j_skip_ws(p, vend);
+        if (p >= vend) { ret = -11; goto done; }
+        if (*p == '}') break;
+        if (!first) {
+            if (*p != ',') { ret = -12; goto done; }
+            p = j_skip_ws(p + 1, vend);
+        }
+        first = 0;
+        p = j_parse_str_into(p, vend, &vbuf, &has_nul);
+        if (!p || has_nul || jbuf_push(&vbuf, 0) != 0) { ret = -13; goto done; }
+        p = j_skip_ws(p, vend);
+        if (p >= vend || *p != ':') { ret = -14; goto done; }
+        p = j_skip_ws(p + 1, vend);
+        if (p >= vend || *p < '0' || *p > '9') { ret = -15; goto done; }
+        uint32_t id = 0;
+        while (p < vend && *p >= '0' && *p <= '9') {
+            id = id * 10u + (uint32_t)(*p++ - '0');
+        }
+        if (n_vocab == vcap) {
+            vcap *= 2u;
+            uint32_t *nv = (uint32_t *)realloc(vids, (size_t)vcap * sizeof(uint32_t));
+            if (!nv) { ret = -16; goto done; }
+            vids = nv;
+        }
+        vids[n_vocab++] = id;
+    }
+
+    /* 2. Stream-parse "merges": [ ["a","b"] | "a b", ... ] */
+    p = j_skip_ws(base + m_start, base + m_end);
+    const uint8_t *mend = base + m_end;
+    if (p >= mend || *p != '[') { ret = -20; goto done; }
+    p++;
+    first = 1;
+    while (1) {
+        p = j_skip_ws(p, mend);
+        if (p >= mend) { ret = -21; goto done; }
+        if (*p == ']') break;
+        if (!first) {
+            if (*p != ',') { ret = -22; goto done; }
+            p = j_skip_ws(p + 1, mend);
+        }
+        first = 0;
+        if (p >= mend) { ret = -23; goto done; }
+        if (*p == '[') {
+            p = j_skip_ws(p + 1, mend);
+            p = j_parse_str_into(p, mend, &mbuf, &has_nul);
+            if (!p || has_nul || jbuf_push(&mbuf, 0) != 0) { ret = -24; goto done; }
+            p = j_skip_ws(p, mend);
+            if (p >= mend || *p != ',') { ret = -25; goto done; }
+            p = j_skip_ws(p + 1, mend);
+            p = j_parse_str_into(p, mend, &mbuf, &has_nul);
+            if (!p || has_nul || jbuf_push(&mbuf, 0) != 0) { ret = -26; goto done; }
+            p = j_skip_ws(p, mend);
+            if (p >= mend || *p != ']') { ret = -27; goto done; }
+            p++;
+        } else if (*p == '"') {
+            size_t m0 = mbuf.len;
+            p = j_parse_str_into(p, mend, &mbuf, &has_nul);
+            if (!p || has_nul) { ret = -28; goto done; }
+            uint8_t *sp = (uint8_t *)memchr(mbuf.buf + m0, ' ', mbuf.len - m0);
+            if (!sp) { ret = -29; goto done; }
+            *sp = 0;
+            if (jbuf_push(&mbuf, 0) != 0) { ret = -30; goto done; }
+        } else {
+            ret = -31;
+            goto done;
+        }
+        n_merges++;
+    }
+
+    /* 3. Compute exact vocab_size (n_vocab + added not in vocab) & optional eos_id */
+    uint32_t vht_sz = 1u;
+    while (vht_sz < n_vocab * 2u + 16u) vht_sz <<= 1;
+    uint32_t vht_mask = vht_sz - 1u;
+    VocabHtSlot *vht = (VocabHtSlot *)malloc((size_t)vht_sz * sizeof(VocabHtSlot));
+    if (!vht) { ret = -32; goto done; }
+    for (uint32_t i = 0; i < vht_sz; i++) vht[i].len = 0xFFFFFFFFu;
+    size_t vpos = 0;
+    for (uint32_t i = 0; i < n_vocab; i++) {
+        const uint8_t *nul = (const uint8_t *)memchr(vbuf.buf + vpos, 0, vbuf.len - vpos);
+        uint32_t slen = (uint32_t)(nul - (vbuf.buf + vpos));
+        uint64_t h = vht_hash(vbuf.buf + vpos, slen);
+        uint32_t idx = (uint32_t)h & vht_mask;
+        while (vht[idx].len != 0xFFFFFFFFu) idx = (idx + 1u) & vht_mask;
+        vht[idx].h = h;
+        vht[idx].off = (uint32_t)vpos;
+        vht[idx].len = slen;
+        vht[idx].id = vids[i];
+        vpos += (size_t)slen + 1u;
+    }
+    uint32_t extra_sp = 0;
+    const SpecialEntry *sps = (const SpecialEntry *)specials_raw;
+    for (uint32_t i = 0; i < n_special; i++) {
+        uint32_t dummy = 0;
+        if (!vht_find(vht, vht_mask, vbuf.buf, (const uint8_t *)sps[i].text, sps[i].len, &dummy)) {
+            extra_sp++;
+        }
+    }
+    if (eos_tok_utf8 && eos_tok_len > 0) {
+        uint32_t eid = 0;
+        if (vht_find(vht, vht_mask, vbuf.buf, eos_tok_utf8, eos_tok_len, &eid)) {
+            *out_eos_id = (int64_t)eid;
+        }
+    }
+    free(vht);
+
+    uint32_t vocab_size = n_vocab + extra_sp;
+    *out_vocab_size = vocab_size;
+    uint32_t ht_bits = (pretok_mode == 3u) ? ((n_merges > 450000u) ? 21u : 20u) : 20u;
+    uint32_t direct_bits = (pretok_mode == 3u) ? 19u : ((n_vocab <= 160000u) ? 18u : 19u);
+
+    ret = cetris_bpe_build_bin_raw(
+        out_path,
+        vbuf.buf, vbuf.len,
+        vids, n_vocab,
+        mbuf.buf ? mbuf.buf : (const uint8_t *)"", mbuf.len, n_merges, ht_bits,
+        ucat, direct_bits,
+        specials_raw, n_special, vocab_size,
+        pretok_mode, ignore_merges
+    );
+
+done:
+    free(vids);
+    free(vbuf.buf);
+    free(mbuf.buf);
+    munmap((void *)base, fsz);
+    return ret;
+}
+
 #endif /* CETRIS_TU_BUILD */
 
 
@@ -1184,14 +1657,15 @@ static inline size_t scan_swar_ascii_alpha(const uint8_t *s, size_t pos, size_t 
     }
 #ifdef __AVX2__
     if (pos + 32 <= len) {
-        const __m256i v_20 = _mm256_set1_epi8(0x20);
-        const __m256i v_31 = _mm256_set1_epi8(31);
-        const __m256i v_lim = _mm256_set1_epi8((char)-103);
+        const v32si8 v_20 = v32s_set1(0x20);
+        const v32si8 v_31 = v32s_set1(31);
+        const v32si8 v_lim = v32s_set1(-103);
         while (pos + 32 <= len) {
-            __m256i v = _mm256_loadu_si256((const __m256i *)(s + pos));
-            __m256i cl = _mm256_or_si256(v, v_20);
-            __m256i bad = _mm256_cmpgt_epi8(_mm256_add_epi8(cl, v_31), v_lim);
-            uint32_t mask = (uint32_t)_mm256_movemask_epi8(bad);
+            v32si8 v;
+            memcpy(&v, s + pos, 32);
+            v32si8 cl = v | v_20;
+            v32si8 bad = (v32si8)((cl + v_31) > v_lim);
+            uint32_t mask = (uint32_t)__builtin_ia32_pmovmskb256((v32qi)bad);
             if (mask) return pos + (size_t)__builtin_ctz(mask);
             pos += 32;
         }
@@ -1868,9 +2342,9 @@ void cetris_encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
      *  - ' ' : only ('>', '▁</') crosses non-▁ -> ▁*
      */
 #ifdef __AVX2__
-    const __m256i v_sp = _mm256_set1_epi8(' ');
-    const __m256i v_nl = _mm256_set1_epi8('\n');
-    const __m256i v_tb = _mm256_set1_epi8('\t');
+    const v32qi v_sp = v32_set1(' ');
+    const v32qi v_nl = v32_set1('\n');
+    const v32qi v_tb = v32_set1('\t');
 #endif
     size_t pos = 0;
     while (pos < len) {
@@ -1885,12 +2359,10 @@ void cetris_encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
         while (p_end < len) {
 #ifdef __AVX2__
             while (p_end + 32 <= len) {
-                __m256i v = _mm256_loadu_si256((const __m256i *)(s + p_end));
-                __m256i eq = _mm256_or_si256(
-                    _mm256_or_si256(_mm256_cmpeq_epi8(v, v_sp), _mm256_cmpeq_epi8(v, v_nl)),
-                    _mm256_cmpeq_epi8(v, v_tb)
-                );
-                uint32_t mask = (uint32_t)_mm256_movemask_epi8(eq);
+                v32qi v;
+                memcpy(&v, s + p_end, 32);
+                v32qi eq = (v == v_sp) | (v == v_nl) | (v == v_tb);
+                uint32_t mask = (uint32_t)__builtin_ia32_pmovmskb256(eq);
                 if (mask) {
                     p_end += (size_t)__builtin_ctz(mask);
                     goto gemma_bar_hit;
@@ -1931,26 +2403,42 @@ void cetris_encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t
 
 #endif /* CETRIS_TU_GEMMA */
 
-#ifdef CETRIS_TU_QWEN
+#ifdef CETRIS_TU_CORE
+#if defined(CETRIS_TU_ALL_DIALECTS)
+extern void cetris_encode_segment_qwen3(const CetrisBpe *bpe, const uint8_t *s, size_t len,
+                                        U32Vec *out, PieceCacheEntry *pcache, BpeStats *st);
 extern void cetris_encode_segment_o200k(const CetrisBpe *bpe, const uint8_t *s, size_t len,
                                         U32Vec *out, PieceCacheEntry *pcache, BpeStats *st, int is_o200k);
 extern void cetris_encode_segment_gemma4(const CetrisBpe *bpe, const uint8_t *s, size_t len,
                                          U32Vec *out, GemmaPcacheEntry *gpcache, GemmaScratch *gs, BpeStats *st);
+#endif
 
 static void encode_segment(const CetrisBpe *bpe, const uint8_t *s, size_t len,
                            U32Vec *out, PieceCacheEntry *pcache, GemmaPcacheEntry *gpcache, GemmaScratch *gs, BpeStats *st) {
     uint32_t mode = bpe->pretok_mode;
+#if defined(CETRIS_TU_GEMMA) || defined(CETRIS_TU_ALL_DIALECTS)
     if (mode == PRETOK_GEMMA4) {
         cetris_encode_segment_gemma4(bpe, s, len, out, gpcache, gs, st);
         return;
     }
+#endif
+#if defined(CETRIS_TU_QWEN) || defined(CETRIS_TU_ALL_DIALECTS)
     if (mode == PRETOK_QWEN3) {
         cetris_encode_segment_qwen3(bpe, s, len, out, pcache, st);
-    } else if (mode == PRETOK_O200K) {
-        cetris_encode_segment_o200k(bpe, s, len, out, pcache, st, 1);
-    } else {
-        cetris_encode_segment_o200k(bpe, s, len, out, pcache, st, 0);
+        return;
     }
+#endif
+#if defined(CETRIS_TU_O200K) || defined(CETRIS_TU_ALL_DIALECTS)
+    if (mode == PRETOK_O200K) {
+        cetris_encode_segment_o200k(bpe, s, len, out, pcache, st, 1);
+        return;
+    }
+    if (mode == PRETOK_TEKKEN) {
+        cetris_encode_segment_o200k(bpe, s, len, out, pcache, st, 0);
+        return;
+    }
+#endif
+    (void)mode; (void)bpe; (void)s; (void)len; (void)out; (void)pcache; (void)gpcache; (void)gs; (void)st;
 }
 
 static inline int match_special_at(const CetrisBpe *bpe, const uint8_t *s, size_t pos, size_t len,
@@ -1998,12 +2486,13 @@ static void encode_doc(const CetrisBpe *bpe, const uint8_t *s, size_t len,
     } else if (bpe->n_sp_triggers == 2) {
         uint8_t t0 = bpe->sp_triggers[0], t1 = bpe->sp_triggers[1];
 #ifdef __AVX2__
-        const __m256i vt0 = _mm256_set1_epi8((char)t0);
-        const __m256i vt1 = _mm256_set1_epi8((char)t1);
+        const v32qi vt0 = v32_set1((char)t0);
+        const v32qi vt1 = v32_set1((char)t1);
         while (pos + 32 <= len) {
-            __m256i v = _mm256_loadu_si256((const __m256i *)(s + pos));
-            __m256i eq = _mm256_or_si256(_mm256_cmpeq_epi8(v, vt0), _mm256_cmpeq_epi8(v, vt1));
-            uint32_t mask = (uint32_t)_mm256_movemask_epi8(eq);
+            v32qi v;
+            memcpy(&v, s + pos, 32);
+            v32qi eq = (v == vt0) | (v == vt1);
+            uint32_t mask = (uint32_t)__builtin_ia32_pmovmskb256(eq);
             while (mask) {
                 uint32_t off = (uint32_t)__builtin_ctz(mask);
                 size_t hit_pos = pos + off;
@@ -2037,16 +2526,23 @@ static void encode_doc(const CetrisBpe *bpe, const uint8_t *s, size_t len,
         }
     } else {
 #ifdef __AVX2__
-        const __m256i v_lo_lut = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)bpe->sp_lo_lut));
-        const __m256i v_hi_lut = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)bpe->sp_hi_lut));
-        const __m256i v_0f = _mm256_set1_epi8(0x0F);
-        const __m256i v_zero = _mm256_setzero_si256();
+        uint8_t lo_dup[32], hi_dup[32];
+        memcpy(lo_dup, bpe->sp_lo_lut, 16);
+        memcpy(lo_dup + 16, bpe->sp_lo_lut, 16);
+        memcpy(hi_dup, bpe->sp_hi_lut, 16);
+        memcpy(hi_dup + 16, bpe->sp_hi_lut, 16);
+        v32qi v_lo_lut, v_hi_lut;
+        memcpy(&v_lo_lut, lo_dup, 32);
+        memcpy(&v_hi_lut, hi_dup, 32);
+        const v32qi v_0f = v32_set1(0x0F);
+        const v32qi v_zero = v32_set1(0);
         while (pos + 32 <= len) {
-            __m256i v = _mm256_loadu_si256((const __m256i *)(s + pos));
-            __m256i lo = _mm256_shuffle_epi8(v_lo_lut, _mm256_and_si256(v, v_0f));
-            __m256i hi = _mm256_shuffle_epi8(v_hi_lut, _mm256_and_si256(_mm256_srli_epi16(v, 4), v_0f));
-            __m256i eq0 = _mm256_cmpeq_epi8(_mm256_and_si256(lo, hi), v_zero);
-            uint32_t mask = ~(uint32_t)_mm256_movemask_epi8(eq0);
+            v32qi v;
+            memcpy(&v, s + pos, 32);
+            v32qi lo = __builtin_ia32_pshufb256(v_lo_lut, v & v_0f);
+            v32qi hi = __builtin_ia32_pshufb256(v_hi_lut, ((v32qi)__builtin_ia32_psrlwi256((v16hi)v, 4)) & v_0f);
+            v32qi eq0 = ((lo & hi) == v_zero);
+            uint32_t mask = ~(uint32_t)__builtin_ia32_pmovmskb256(eq0);
             while (mask) {
                 uint32_t off = (uint32_t)__builtin_ctz(mask);
                 size_t hit_pos = pos + off;
@@ -2171,10 +2667,9 @@ CetrisBpe *cetris_bpe_open(const char *path) {
         close(fd);
         return NULL;
     }
-    void *base = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd, 0);
+    void *base = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (base == MAP_FAILED) return NULL;
-    madvise(base, (size_t)st.st_size, MADV_WILLNEED);
 
     const BpeHeader *hdr = (const BpeHeader *)base;
     if (hdr->magic != 0x43425045u || hdr->version != 8u || hdr->hash_mode != (uint32_t)HASH_MODE) {
@@ -2262,7 +2757,7 @@ void cetris_bpe_close(CetrisBpe *bpe) {
     free(bpe);
 }
 void cetris_bpe_free(void *p) { free(p); }
-#endif /* CETRIS_TU_QWEN (part 2) */
+#endif /* CETRIS_TU_CORE */
 
 
 

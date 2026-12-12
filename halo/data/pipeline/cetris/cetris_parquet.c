@@ -118,6 +118,11 @@ static inline int32_t read_zigzag32(Reader *r) {
     return (int32_t)((u >> 1) ^ -(int32_t)(u & 1));
 }
 
+static inline int64_t read_zigzag64(Reader *r) {
+    uint64_t u = read_varint(r);
+    return (int64_t)((u >> 1) ^ -(int64_t)(u & 1ULL));
+}
+
 static int skip_thrift_value(Reader *r, int ttype);
 
 static int skip_thrift_struct(Reader *r) {
@@ -359,7 +364,15 @@ typedef struct {
     size_t         scratch_caps[32];
 } CetrisPqHandle;
 
-#ifdef CETRIS_TU_PQ_V13
+#if defined(CETRIS_TU_PQ_V13) || defined(CETRIS_TU_PQ_V14)
+static CetrisPqHandle *cetris_pq_open_mapped(
+    const uint8_t *file_base,
+    size_t file_size,
+    int64_t col_start_offset,
+    int64_t col_total_compressed,
+    int64_t expected_rows
+);
+
 CetrisPqHandle *cetris_pq_open(
     const char *parquet_path,
     int64_t col_start_offset,
@@ -375,13 +388,170 @@ CetrisPqHandle *cetris_pq_open(
     const uint8_t *file_base = (const uint8_t *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (file_base == MAP_FAILED) return NULL;
-    /* v13.1 MADV_WILLNEED */
-#ifdef MADV_WILLNEED
-    if (col_start_offset >= 0 && col_total_compressed > 0 && (size_t)(col_start_offset + col_total_compressed) <= file_size) {
-        madvise((void *)(file_base + col_start_offset), (size_t)col_total_compressed, MADV_WILLNEED);
-    }
-#endif
+    return cetris_pq_open_mapped(file_base, file_size, col_start_offset, col_total_compressed, expected_rows);
+}
 
+/* v15.0: Native C Thrift Compact Protocol Parquet footer reader (1 RG, SNAPPY text col) */
+static int parse_parquet_footer_single_rg(
+    const uint8_t *file_base,
+    size_t file_size,
+    const char *col_name,
+    int64_t *out_start_offset,
+    int64_t *out_total_compressed,
+    int64_t *out_num_rows
+) {
+    if (file_size < 12 || memcmp(file_base + file_size - 4, "PAR1", 4) != 0) return -1;
+    uint32_t footer_len = 0;
+    memcpy(&footer_len, file_base + file_size - 8, 4);
+    if (footer_len == 0 || (size_t)footer_len + 8u > file_size) return -2;
+
+    size_t col_name_len = strlen(col_name);
+    Reader r = { file_base + file_size - 8u - (size_t)footer_len, file_base + file_size - 8u };
+    int16_t fid = 0;
+    int found_col = 0;
+    int64_t rg_rows = 0;
+    int64_t start_off = 0, comp_sz = 0;
+
+    while (r.p < r.end) {
+        uint8_t b = *r.p++;
+        if (b == 0) break;
+        int ttype = b & 0x0f;
+        int16_t delta = (b >> 4) & 0x0f;
+        fid = (delta == 0) ? (int16_t)read_zigzag32(&r) : (int16_t)(fid + delta);
+
+        if (fid == 4 && ttype == 9) {
+            if (r.p >= r.end) return -3;
+            uint8_t lb = *r.p++;
+            uint64_t n_rg = (lb >> 4) & 0x0f;
+            int et = lb & 0x0f;
+            if (n_rg == 15) n_rg = read_varint(&r);
+            if (n_rg != 1 || et != 12) return -4;
+
+            /* RowGroup struct */
+            int16_t rg_fid = 0;
+            while (r.p < r.end) {
+                uint8_t rb = *r.p++;
+                if (rb == 0) break;
+                int rt = rb & 0x0f;
+                int16_t rd = (rb >> 4) & 0x0f;
+                rg_fid = (rd == 0) ? (int16_t)read_zigzag32(&r) : (int16_t)(rg_fid + rd);
+                if (rg_fid == 3 && rt == 6) {
+                    rg_rows = read_zigzag64(&r);
+                } else if (rg_fid == 1 && rt == 9) {
+                    if (r.p >= r.end) return -5;
+                    uint8_t clb = *r.p++;
+                    uint64_t n_cols = (clb >> 4) & 0x0f;
+                    int cet = clb & 0x0f;
+                    if (n_cols == 15) n_cols = read_varint(&r);
+                    if (cet != 12) return -6;
+                    for (uint64_t ci = 0; ci < n_cols; ci++) {
+                        /* ColumnChunk struct */
+                        int16_t cc_fid = 0;
+                        while (r.p < r.end) {
+                            uint8_t cb = *r.p++;
+                            if (cb == 0) break;
+                            int ct = cb & 0x0f;
+                            int16_t cd = (cb >> 4) & 0x0f;
+                            cc_fid = (cd == 0) ? (int16_t)read_zigzag32(&r) : (int16_t)(cc_fid + cd);
+                            if (cc_fid == 3 && ct == 12) {
+                                /* ColumnMetaData struct */
+                                int name_ok = 0, codec = -1, has_dict_off = 0;
+                                int64_t c_comp = 0, data_off = 0, dict_off = 0;
+                                int16_t cm_fid = 0;
+                                while (r.p < r.end) {
+                                    uint8_t mb = *r.p++;
+                                    if (mb == 0) break;
+                                    int mt = mb & 0x0f;
+                                    int16_t md = (mb >> 4) & 0x0f;
+                                    cm_fid = (md == 0) ? (int16_t)read_zigzag32(&r) : (int16_t)(cm_fid + md);
+                                    if (cm_fid == 3 && mt == 9) {
+                                        if (r.p >= r.end) return -7;
+                                        uint8_t plb = *r.p++;
+                                        uint64_t plen = (plb >> 4) & 0x0f;
+                                        int pet = plb & 0x0f;
+                                        if (plen == 15) plen = read_varint(&r);
+                                        for (uint64_t pi = 0; pi < plen; pi++) {
+                                            if (pet == 8) {
+                                                uint64_t sl = read_varint(&r);
+                                                if (r.p + sl > r.end) return -8;
+                                                if (plen == 1 && sl == col_name_len && memcmp(r.p, col_name, col_name_len) == 0) {
+                                                    name_ok = 1;
+                                                }
+                                                r.p += sl;
+                                            } else {
+                                                if (skip_thrift_value(&r, pet) != 0) return -9;
+                                            }
+                                        }
+                                    } else if (cm_fid == 4 && mt == 5) {
+                                        codec = read_zigzag32(&r);
+                                    } else if (cm_fid == 7 && mt == 6) {
+                                        c_comp = read_zigzag64(&r);
+                                    } else if (cm_fid == 9 && mt == 6) {
+                                        data_off = read_zigzag64(&r);
+                                    } else if (cm_fid == 11 && mt == 6) {
+                                        dict_off = read_zigzag64(&r);
+                                        if (dict_off > 0) has_dict_off = 1;
+                                    } else if (mt != 1 && mt != 2) {
+                                        if (skip_thrift_value(&r, mt) != 0) return -10;
+                                    }
+                                }
+                                if (name_ok) {
+                                    if (codec != 1) return -11; /* SNAPPY == 1 */
+                                    found_col = 1;
+                                    comp_sz = c_comp;
+                                    start_off = has_dict_off ? dict_off : data_off;
+                                }
+                            } else if (ct != 1 && ct != 2) {
+                                if (skip_thrift_value(&r, ct) != 0) return -12;
+                            }
+                        }
+                    }
+                } else if (rt != 1 && rt != 2) {
+                    if (skip_thrift_value(&r, rt) != 0) return -13;
+                }
+            }
+        } else if (ttype != 1 && ttype != 2) {
+            if (skip_thrift_value(&r, ttype) != 0) return -14;
+        }
+    }
+    if (!found_col || rg_rows <= 0 || comp_sz <= 0 || start_off < 0) return -15;
+    *out_start_offset = start_off;
+    *out_total_compressed = comp_sz;
+    *out_num_rows = rg_rows;
+    return 0;
+}
+
+CetrisPqHandle *cetris_pq_open_auto(
+    const char *parquet_path,
+    const char *col_name,
+    int64_t *out_num_rows
+) {
+    if (!parquet_path || !col_name || !out_num_rows) return NULL;
+    int fd = open(parquet_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 12) { close(fd); return NULL; }
+    size_t file_size = (size_t)st.st_size;
+    const uint8_t *file_base = (const uint8_t *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (file_base == MAP_FAILED) return NULL;
+
+    int64_t start_off = 0, comp_sz = 0, num_rows = 0;
+    if (parse_parquet_footer_single_rg(file_base, file_size, col_name, &start_off, &comp_sz, &num_rows) != 0) {
+        munmap((void *)file_base, file_size);
+        return NULL;
+    }
+    *out_num_rows = num_rows;
+    return cetris_pq_open_mapped(file_base, file_size, start_off, comp_sz, num_rows);
+}
+
+static CetrisPqHandle *cetris_pq_open_mapped(
+    const uint8_t *file_base,
+    size_t file_size,
+    int64_t col_start_offset,
+    int64_t col_total_compressed,
+    int64_t expected_rows
+) {
     size_t cur = (size_t)col_start_offset;
     size_t col_end = (size_t)(col_start_offset + col_total_compressed);
     if (col_end > file_size) { munmap((void *)file_base, file_size); return NULL; }
@@ -475,7 +645,7 @@ void cetris_pq_close(CetrisPqHandle *h) {
     if (h->file_base) munmap((void *)h->file_base, h->file_size);
     free(h);
 }
-#endif /* CETRIS_TU_PQ_V13 (pq_open) */
+#endif /* CETRIS_TU_PQ_COMMON (pq_open) */
 
 
 /* ============================================================================
@@ -791,11 +961,7 @@ typedef struct {
     size_t         next_carry_offs_cap;
 } CetrisV13Arena;
 
-#ifdef CETRIS_TU_PQ_V13
-CetrisV13Arena g_v13_arena;
-#else
-extern CetrisV13Arena g_v13_arena;
-#endif
+static CetrisV13Arena g_v13_arena;
 
 #ifdef CETRIS_TU_PQ_V13
 

@@ -333,6 +333,14 @@ def _load_bpe_lib(dialect_group: str = "all", mode: str = "all") -> ctypes.CDLL:
             ctypes.POINTER(_CetrisPqPackedResult),
         ]
         lib.cetris_v13_session_destroy.argtypes = [ctypes.c_void_p]
+    if hasattr(lib, "cetris_v15_bake_packed_arrow"):
+        lib.cetris_v15_bake_packed_arrow.restype = ctypes.c_int
+        lib.cetris_v15_bake_packed_arrow.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int32), ctypes.c_int32,
+            ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64),
+        ]
     if hasattr(lib, "cetris_v14_tokenize_unpacked_mt"):
         lib.cetris_v14_free_ptr.argtypes = [ctypes.c_void_p]
         lib.cetris_v14_tokenize_unpacked_mt.restype = ctypes.c_int
@@ -699,7 +707,6 @@ def run_cetris_direct_text_bake(
     if pack_sequences and (packing_strategy != "bfd" or max_length > 4096):
         return False
 
-    import pyarrow as pa
     n_chunks = max(16, num_proc * 2)
 
     bpe_info = _try_open_cetris_bpe(model_dir, mode="dp")
@@ -789,27 +796,24 @@ def run_cetris_direct_text_bake(
         os.makedirs(train_dir, exist_ok=True)
         arrow_path = os.path.join(train_dir, "data-00000-of-00001.arrow")
 
-        if pack_sequences:
-            schema = pa.schema([
-                pa.field("input_ids", pa.large_list(pa.int32())),
-                pa.field("seq_lengths", pa.list_(pa.int32())),
-            ])
-        else:
-            schema = pa.schema([pa.field("input_ids", pa.large_list(pa.int32()))])
-
         num_out_rows = 0
+        arrow_bytes = -1
         batch_rows = 1000
         if bpe_info is not None:
             bpe_lib, bpe_handle = bpe_info[0], bpe_info[1]
             num_pages = int(bpe_lib.cetris_pq_num_pages(ctypes.c_void_p(pq_handle)))
-            if num_pages >= 24 and pack_sequences and max_length <= 4096:
-                _cuts = [0]
-                _acc = 0.0
-                for _f in (0.16, 0.18, 0.18, 0.16, 0.14, 0.10):
-                    _acc += _f
-                    _cuts.append(max(_cuts[-1] + 1, min(num_pages - 1, int(round(_acc * num_pages)))))
-                _cuts.append(num_pages)
-                groups = [(_cuts[i], _cuts[i + 1]) for i in range(len(_cuts) - 1) if _cuts[i] < _cuts[i + 1]]
+            if num_pages >= 64 and pack_sequences and max_length <= 4096:
+                # 16-aligned front groups minimize modulo-16 Snappy skew + tiny final writev tail
+                groups = []
+                cur_p = 0
+                tail_pages = min(16, max(8, num_pages // 6))
+                body_end = num_pages - tail_pages
+                while cur_p < body_end:
+                    nxt = min(body_end, cur_p + 32)
+                    groups.append((cur_p, nxt))
+                    cur_p = nxt
+                if cur_p < num_pages:
+                    groups.append((cur_p, num_pages))
                 n_groups = len(groups)
             elif num_pages >= 12:
                 _cuts = [0]
@@ -828,111 +832,43 @@ def run_cetris_direct_text_bake(
             step = max(1, (len(chunks) + n_groups - 1) // n_groups)
             groups = [chunks[i : i + step] for i in range(0, len(chunks), step)]
 
-        with pa.OSFile(arrow_path, "wb") as _raw_sink, pa.BufferedOutputStream(_raw_sink, 16 * 1024 * 1024) as sink:
-            with pa.ipc.new_stream(sink, schema) as writer:
-                if bpe_info is not None and pack_sequences and max_length <= 4096:
-                    import queue
-                    import threading
-
-                    write_q: queue.Queue = queue.Queue(maxsize=2)
-                    free_slots: queue.Queue = queue.Queue(maxsize=2)
-                    free_slots.put(0)
-                    free_slots.put(1)
-                    writer_err: list[BaseException] = []
-
-                    sync_fd = os.open(arrow_path, os.O_WRONLY)
-
-                    def _io_writer():
-                        try:
-                            while True:
-                                item = write_q.get()
-                                if item is None:
-                                    break
-                                s_idx, tbl, do_sync = item
-                                try:
-                                    writer.write_table(tbl)
-                                finally:
-                                    del tbl
-                                    free_slots.put(s_idx)
-                                if do_sync:
-                                    sink.flush()
-                                    os.fdatasync(sync_fd)
-                        except BaseException as exc:
-                            writer_err.append(exc)
-                            try:
-                                free_slots.put_nowait(-1)
-                            except Exception:
-                                pass
-
-                    wt = threading.Thread(target=_io_writer, daemon=True)
-                    wt.start()
-                    append_eos_flag = 1 if (append_eos and eos_id is not None) else 0
-                    eos_val = int(eos_id) if eos_id is not None else 0
-                    sess_ptr = bpe_lib.cetris_v13_session_create(
-                        ctypes.c_void_p(pq_handle),
-                        ctypes.c_void_p(bpe_handle),
-                        batch_rows,
-                        max_length,
-                        eos_val,
-                        append_eos_flag,
-                        num_proc,
-                    )
-                    if not sess_ptr:
-                        write_q.put(None)
-                        wt.join()
-                        os.close(sync_fd)
-                        raise RuntimeError("cetris_v13_session_create failed")
-                    try:
-                        for gi, (p0, p1) in enumerate(groups):
-                            slot_idx = free_slots.get()
-                            if writer_err or slot_idx < 0:
-                                raise writer_err[0] if writer_err else RuntimeError("writer failed")
-                            out_res = _CetrisPqPackedResult()
-                            is_last_grp = 1 if gi == len(groups) - 1 else 0
-                            rc = bpe_lib.cetris_v13_session_run_group(
-                                ctypes.c_void_p(sess_ptr),
-                                slot_idx,
-                                p0,
-                                p1,
-                                is_last_grp,
-                                ctypes.byref(out_res),
-                            )
-                            if rc != 0:
-                                free_slots.put(slot_idx)
-                                raise RuntimeError(f"cetris_v13_session_run_group failed rc={rc}")
-                            nb = int(out_res.out_num_bins)
-                            if nb > 0:
-                                nt_out = int(out_res.out_num_tokens)
-                                nd_out = int(out_res.out_num_docs)
-                                val_buf = pa.foreign_buffer(int(out_res.out_values), nt_out * 4)
-                                off_buf = pa.foreign_buffer(int(out_res.out_offsets), (nb + 1) * 8)
-                                slen_buf = pa.foreign_buffer(int(out_res.out_seq_lengths), nd_out * 4)
-                                soff_buf = pa.foreign_buffer(int(out_res.out_seq_offsets), (nb + 1) * 4)
-                                input_ids_arr = pa.LargeListArray.from_buffers(
-                                    pa.large_list(pa.int32()),
-                                    nb,
-                                    [None, off_buf],
-                                    children=[pa.Array.from_buffers(pa.int32(), nt_out, [None, val_buf])],
-                                )
-                                seq_lens_arr = pa.ListArray.from_buffers(
-                                    pa.list_(pa.int32()),
-                                    nb,
-                                    [None, soff_buf],
-                                    children=[pa.Array.from_buffers(pa.int32(), nd_out, [None, slen_buf])],
-                                )
-                                tbl = pa.Table.from_arrays([input_ids_arr, seq_lens_arr], schema=schema)
-                                write_q.put((slot_idx, tbl, is_last_grp == 0))
-                                num_out_rows += nb
-                            else:
-                                free_slots.put(slot_idx)
-                    finally:
-                        write_q.put(None)
-                        wt.join()
-                        os.close(sync_fd)
-                        bpe_lib.cetris_v13_session_destroy(ctypes.c_void_p(sess_ptr))
-                    if writer_err:
-                        raise writer_err[0]
-                else:
+        if bpe_info is not None and pack_sequences and max_length <= 4096 and hasattr(bpe_lib, "cetris_v15_bake_packed_arrow"):
+            append_eos_flag = 1 if (append_eos and eos_id is not None) else 0
+            eos_val = int(eos_id) if eos_id is not None else 0
+            g_starts = (ctypes.c_int32 * len(groups))(*[g[0] for g in groups])
+            g_ends = (ctypes.c_int32 * len(groups))(*[g[1] for g in groups])
+            c_out_bins = ctypes.c_int64(0)
+            c_out_bytes = ctypes.c_int64(0)
+            rc = bpe_lib.cetris_v15_bake_packed_arrow(
+                ctypes.c_void_p(pq_handle),
+                ctypes.c_void_p(bpe_handle),
+                arrow_path.encode("utf-8"),
+                g_starts,
+                g_ends,
+                len(groups),
+                batch_rows,
+                max_length,
+                eos_val,
+                append_eos_flag,
+                num_proc,
+                ctypes.byref(c_out_bins),
+                ctypes.byref(c_out_bytes),
+            )
+            if rc != 0:
+                raise RuntimeError(f"cetris_v15_bake_packed_arrow failed rc={rc}")
+            num_out_rows = int(c_out_bins.value)
+            arrow_bytes = int(c_out_bytes.value)
+        else:
+            import pyarrow as pa
+            if pack_sequences:
+                schema = pa.schema([
+                    pa.field("input_ids", pa.large_list(pa.int32())),
+                    pa.field("seq_lengths", pa.list_(pa.int32())),
+                ])
+            else:
+                schema = pa.schema([pa.field("input_ids", pa.large_list(pa.int32()))])
+            with pa.OSFile(arrow_path, "wb") as _raw_sink, pa.BufferedOutputStream(_raw_sink, 16 * 1024 * 1024) as sink:
+                with pa.ipc.new_stream(sink, schema) as writer:
                     def _pack_and_write(arr_list: list[pa.LargeListArray], is_last: bool = False) -> int:
                         written = 0
                         for arr in arr_list:
@@ -1030,7 +966,8 @@ def run_cetris_direct_text_bake(
         if pack_sequences:
             features["seq_lengths"] = {"feature": {"dtype": "int32", "_type": "Value"}, "_type": "Sequence"}
 
-        arrow_bytes = os.path.getsize(arrow_path)
+        if arrow_bytes < 0:
+            arrow_bytes = os.path.getsize(arrow_path)
         ds_info = {
             "builder_name": None,
             "citation": "",

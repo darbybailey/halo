@@ -14,6 +14,8 @@
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <pthread.h>
+#include <sys/uio.h>
+#include <errno.h>
 
 static inline void hint_hp(void *ptr, size_t len) {
 #ifdef MADV_HUGEPAGE
@@ -1455,6 +1457,446 @@ void cetris_v13_session_destroy(CetrisV13Session *sess) {
     }
     /* Keep g_v13_arena buffers allocated (zero munmap inside clock; reclaimed on exit) */
     free(sess);
+}
+
+
+/* ============================================================================
+ * v15.1: Native C Arrow IPC Streaming Format Writer (FlatBuffers + writev)
+ * Schema: input_ids: LargeList<Int32>, seq_lengths: List<Int32>
+ * ============================================================================ */
+typedef struct {
+    uint8_t  buf[1024];
+    uint32_t head;
+} FbBuf;
+
+static inline void fb_init(FbBuf *fb) { fb->head = (uint32_t)sizeof(fb->buf); }
+static inline uint32_t fb_pos(const FbBuf *fb) { return (uint32_t)sizeof(fb->buf) - fb->head; }
+
+static inline void fb_align(FbBuf *fb, uint32_t align) {
+    uint32_t rem = fb->head & (align - 1u);
+    if (rem) {
+        fb->head -= rem;
+        memset(fb->buf + fb->head, 0, rem);
+    }
+}
+
+static inline void fb_push_bytes(FbBuf *fb, const void *src, uint32_t n) {
+    fb->head -= n;
+    memcpy(fb->buf + fb->head, src, n);
+}
+
+static inline void fb_push_u8(FbBuf *fb, uint8_t v)   { fb->buf[--fb->head] = v; }
+static inline void fb_push_u16(FbBuf *fb, uint16_t v) { fb_push_bytes(fb, &v, 2); }
+static inline void fb_push_i16(FbBuf *fb, int16_t v)  { fb_push_bytes(fb, &v, 2); }
+static inline void fb_push_u32(FbBuf *fb, uint32_t v) { fb_push_bytes(fb, &v, 4); }
+static inline void fb_push_i32(FbBuf *fb, int32_t v)  { fb_push_bytes(fb, &v, 4); }
+static inline void fb_push_i64(FbBuf *fb, int64_t v)  { fb_push_bytes(fb, &v, 8); }
+
+static uint32_t fb_create_string(FbBuf *fb, const char *s) {
+    uint32_t len = (uint32_t)strlen(s);
+    uint32_t pad = (4u - ((len + 1u) & 3u)) & 3u;
+    fb->head -= pad;
+    if (pad) memset(fb->buf + fb->head, 0, pad);
+    fb_push_u8(fb, 0);
+    fb_push_bytes(fb, s, len);
+    fb_push_u32(fb, len);
+    return fb_pos(fb);
+}
+
+static uint32_t fb_create_uoffset_vec(FbBuf *fb, const uint32_t *targets, uint32_t n) {
+    fb_align(fb, 4u);
+    for (int32_t i = (int32_t)n - 1; i >= 0; i--) {
+        uint32_t uoff = (fb_pos(fb) + 4u) - targets[i];
+        fb_push_u32(fb, uoff);
+    }
+    fb_push_u32(fb, n);
+    return fb_pos(fb);
+}
+
+static uint32_t fb_write_vtable(FbBuf *fb, uint32_t table_head, const uint16_t *vt, uint32_t n_u16) {
+    fb_align(fb, 2u);
+    uint32_t vt_bytes = n_u16 * 2u;
+    fb_push_bytes(fb, vt, vt_bytes);
+    uint32_t vtable_head = fb->head;
+    int32_t soff = (int32_t)table_head - (int32_t)vtable_head;
+    memcpy(fb->buf + table_head, &soff, 4);
+    return (uint32_t)sizeof(fb->buf) - table_head;
+}
+
+static uint32_t fb_create_empty_table(FbBuf *fb) {
+    fb_align(fb, 4u);
+    fb_push_i32(fb, 0);
+    uint32_t th = fb->head;
+    const uint16_t vt[2] = { 4, 4 };
+    return fb_write_vtable(fb, th, vt, 2);
+}
+
+static uint32_t fb_create_int32_type(FbBuf *fb) {
+    fb_align(fb, 4u);
+    uint8_t z3[3] = { 0, 0, 0 };
+    fb_push_bytes(fb, z3, 3);
+    fb_push_u8(fb, 1u);       /* +8: is_signed = true */
+    fb_push_i32(fb, 32);      /* +4: bitWidth = 32 */
+    fb_push_i32(fb, 0);       /* +0: soff */
+    uint32_t th = fb->head;
+    const uint16_t vt[4] = { 8, 12, 4, 8 };
+    return fb_write_vtable(fb, th, vt, 4);
+}
+
+static uint32_t fb_create_field(
+    FbBuf *fb,
+    const char *name,
+    uint8_t type_tag,
+    uint32_t type_pos,
+    uint32_t children_pos
+) {
+    uint32_t name_pos = fb_create_string(fb, name);
+    fb_align(fb, 4u);
+    uint8_t z2[2] = { 0, 0 };
+    fb_push_bytes(fb, z2, 2);
+    fb_push_u8(fb, type_tag);                            /* +17: type_type */
+    fb_push_u8(fb, 1u);                                  /* +16: nullable = true */
+    fb_push_u32(fb, (fb_pos(fb) + 4u) - children_pos);   /* +12: children */
+    fb_push_u32(fb, (fb_pos(fb) + 4u) - type_pos);       /* +8:  type */
+    fb_push_u32(fb, (fb_pos(fb) + 4u) - name_pos);       /* +4:  name */
+    fb_push_i32(fb, 0);                                  /* +0:  soff */
+    uint32_t th = fb->head;
+    const uint16_t vt[8] = { 16, 20, 4, 16, 17, 8, 0, 12 };
+    return fb_write_vtable(fb, th, vt, 8);
+}
+
+static uint32_t fb_finish_message(FbBuf *fb, uint8_t header_type, uint32_t header_pos, int64_t body_len) {
+    fb_align(fb, 8u);
+    uint8_t z5[5] = { 0, 0, 0, 0, 0 };
+    fb_push_bytes(fb, z5, 5);
+    fb_push_u8(fb, header_type);                         /* +18: header_type */
+    fb_push_i16(fb, 4);                                  /* +16: version = V5 (4) */
+    fb_push_i64(fb, body_len);                           /* +8:  bodyLength */
+    fb_push_u32(fb, (fb_pos(fb) + 4u) - header_pos);     /* +4:  header */
+    fb_push_i32(fb, 0);                                  /* +0:  soff */
+    uint32_t th = fb->head;
+    const uint16_t vt[6] = { 12, 24, 16, 18, 4, 8 };
+    uint32_t msg_pos = fb_write_vtable(fb, th, vt, 6);
+
+    /* Ensure final fb->head is 8-byte aligned after writing 4-byte root offset */
+    uint32_t rem = (fb->head - 4u) & 7u;
+    if (rem) {
+        fb->head -= rem;
+        memset(fb->buf + fb->head, 0, rem);
+    }
+    uint32_t root_off = (fb_pos(fb) + 4u) - msg_pos;
+    fb_push_u32(fb, root_off);
+    return fb_pos(fb); /* guaranteed multiple of 8 bytes */
+}
+
+static uint32_t fb_build_packed_schema(FbBuf *fb) {
+    fb_init(fb);
+    /* input_ids: LargeList<Int32> */
+    uint32_t empty_ch0 = fb_create_uoffset_vec(fb, NULL, 0);
+    uint32_t int32_t0  = fb_create_int32_type(fb);
+    uint32_t item_f0   = fb_create_field(fb, "item", 2u, int32_t0, empty_ch0);
+    uint32_t ch_vec0   = fb_create_uoffset_vec(fb, &item_f0, 1);
+    uint32_t llist_t   = fb_create_empty_table(fb);
+    uint32_t col0      = fb_create_field(fb, "input_ids", 21u, llist_t, ch_vec0);
+
+    /* seq_lengths: List<Int32> */
+    uint32_t empty_ch1 = fb_create_uoffset_vec(fb, NULL, 0);
+    uint32_t int32_t1  = fb_create_int32_type(fb);
+    uint32_t item_f1   = fb_create_field(fb, "item", 2u, int32_t1, empty_ch1);
+    uint32_t ch_vec1   = fb_create_uoffset_vec(fb, &item_f1, 1);
+    uint32_t list_t    = fb_create_empty_table(fb);
+    uint32_t col1      = fb_create_field(fb, "seq_lengths", 12u, list_t, ch_vec1);
+
+    uint32_t cols[2]   = { col0, col1 };
+    uint32_t fvec      = fb_create_uoffset_vec(fb, cols, 2);
+
+    fb_align(fb, 4u);
+    fb_push_u32(fb, (fb_pos(fb) + 4u) - fvec);           /* +4: fields */
+    fb_push_i32(fb, 0);                                  /* +0: soff */
+    uint32_t th = fb->head;
+    const uint16_t vt[4] = { 8, 8, 0, 4 };               /* endianness=Little(0) omitted */
+    uint32_t schema_pos = fb_write_vtable(fb, th, vt, 4);
+    return fb_finish_message(fb, 1u, schema_pos, 0);
+}
+
+static uint32_t fb_build_packed_record_batch(
+    FbBuf *fb,
+    int64_t num_bins,
+    int64_t num_tokens,
+    int64_t num_docs,
+    int64_t off0, int64_t len0,
+    int64_t off1, int64_t len1,
+    int64_t off2, int64_t len2,
+    int64_t off3, int64_t len3,
+    int64_t body_len
+) {
+    fb_init(fb);
+    /* Vector of 8 Buffer structs {offset: i64, length: i64} */
+    const int64_t bufs[16] = {
+        off0, 0,    off0, len0,
+        off1, 0,    off1, len1,
+        off2, 0,    off2, len2,
+        off3, 0,    off3, len3,
+    };
+    fb_align(fb, 8u);
+    fb_push_bytes(fb, bufs, (uint32_t)sizeof(bufs));
+    fb_push_u32(fb, 8u);
+    uint32_t bufs_pos = fb_pos(fb);
+
+    /* Vector of 4 FieldNode structs {length: i64, null_count: i64} */
+    const int64_t nodes[8] = {
+        num_bins,   0,
+        num_tokens, 0,
+        num_bins,   0,
+        num_docs,   0,
+    };
+    fb_align(fb, 8u);
+    fb_push_bytes(fb, nodes, (uint32_t)sizeof(nodes));
+    fb_push_u32(fb, 4u);
+    uint32_t nodes_pos = fb_pos(fb);
+
+    /* RecordBatch table: +0 soff, +4 nodes, +8 length(i64), +16 buffers */
+    fb_align(fb, 8u);
+    uint32_t z4 = 0;
+    fb_push_u32(fb, z4);
+    fb_push_u32(fb, (fb_pos(fb) + 4u) - bufs_pos);       /* +16: buffers */
+    fb_push_i64(fb, num_bins);                           /* +8:  length */
+    fb_push_u32(fb, (fb_pos(fb) + 4u) - nodes_pos);      /* +4:  nodes */
+    fb_push_i32(fb, 0);                                  /* +0:  soff */
+    uint32_t th = fb->head;
+    const uint16_t vt[5] = { 10, 24, 8, 4, 16 };
+    uint32_t rb_pos = fb_write_vtable(fb, th, vt, 5);
+    return fb_finish_message(fb, 3u, rb_pos, body_len);
+}
+
+static int writev_all(int fd, struct iovec *iov, int iovcnt, int64_t *bytes_written) {
+    int idx = 0;
+    while (idx < iovcnt) {
+        ssize_t n = writev(fd, iov + idx, iovcnt - idx);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) return -2;
+        *bytes_written += (int64_t)n;
+        size_t rem = (size_t)n;
+        while (idx < iovcnt && rem >= iov[idx].iov_len) {
+            rem -= iov[idx].iov_len;
+            idx++;
+        }
+        if (idx < iovcnt && rem > 0) {
+            iov[idx].iov_base = (uint8_t *)iov[idx].iov_base + rem;
+            iov[idx].iov_len -= rem;
+        }
+    }
+    return 0;
+}
+
+typedef struct {
+    int              fd;
+    CetrisV13Arena  *arena;
+    pthread_mutex_t  mu;
+    pthread_cond_t   cv_work;
+    pthread_cond_t   cv_free;
+    int              slot_state[2]; /* 0=free, 1=queued */
+    int              q_slots[4];
+    int              q_head;
+    int              q_tail;
+    int              stop;
+    int              error;
+    int64_t          total_bytes;
+} V15IpcWriter;
+
+static const uint8_t g_zero_pad64[64] = { 0 };
+
+static void *v15_ipc_writer_main(void *arg) {
+    V15IpcWriter *w = (V15IpcWriter *)arg;
+    for (;;) {
+        pthread_mutex_lock(&w->mu);
+        while (w->q_head == w->q_tail && !w->stop) {
+            pthread_cond_wait(&w->cv_work, &w->mu);
+        }
+        if (w->q_head == w->q_tail && w->stop) {
+            pthread_mutex_unlock(&w->mu);
+            break;
+        }
+        int sidx = w->q_slots[w->q_head & 3];
+        w->q_head++;
+        pthread_mutex_unlock(&w->mu);
+
+        const V12ArenaSlot *slot = &w->arena->slots[sidx];
+        if (w->error == 0 && slot->num_bins > 0) {
+            int64_t len0 = (slot->num_bins + 1) * 8;
+            int64_t pad0 = (-len0) & 63;
+            int64_t off0 = 0;
+
+            int64_t len1 = slot->num_tokens * 4;
+            int64_t pad1 = (-len1) & 63;
+            int64_t off1 = off0 + len0 + pad0;
+
+            int64_t len2 = (slot->num_bins + 1) * 4;
+            int64_t pad2 = (-len2) & 63;
+            int64_t off2 = off1 + len1 + pad1;
+
+            int64_t len3 = slot->num_docs * 4;
+            int64_t pad3 = (-len3) & 63;
+            int64_t off3 = off2 + len2 + pad2;
+
+            int64_t body_len = off3 + len3 + pad3;
+
+            FbBuf fb;
+            uint32_t fb_len = fb_build_packed_record_batch(
+                &fb, slot->num_bins, slot->num_tokens, slot->num_docs,
+                off0, len0, off1, len1, off2, len2, off3, len3, body_len
+            );
+            uint32_t prefix[2] = { 0xFFFFFFFFu, fb_len };
+
+            struct iovec iov[10];
+            int niov = 0;
+            iov[niov++] = (struct iovec){ prefix, 8 };
+            iov[niov++] = (struct iovec){ fb.buf + fb.head, fb_len };
+            if (len0 > 0) iov[niov++] = (struct iovec){ slot->offsets, (size_t)len0 };
+            if (pad0 > 0) iov[niov++] = (struct iovec){ (void *)g_zero_pad64, (size_t)pad0 };
+            if (len1 > 0) iov[niov++] = (struct iovec){ slot->values, (size_t)len1 };
+            if (pad1 > 0) iov[niov++] = (struct iovec){ (void *)g_zero_pad64, (size_t)pad1 };
+            if (len2 > 0) iov[niov++] = (struct iovec){ slot->seq_offsets, (size_t)len2 };
+            if (pad2 > 0) iov[niov++] = (struct iovec){ (void *)g_zero_pad64, (size_t)pad2 };
+            if (len3 > 0) iov[niov++] = (struct iovec){ slot->seq_lengths, (size_t)len3 };
+            if (pad3 > 0) iov[niov++] = (struct iovec){ (void *)g_zero_pad64, (size_t)pad3 };
+
+            if (writev_all(w->fd, iov, niov, &w->total_bytes) != 0) {
+                w->error = -201;
+            }
+        }
+
+        pthread_mutex_lock(&w->mu);
+        w->slot_state[sidx] = 0;
+        pthread_cond_signal(&w->cv_free);
+        pthread_mutex_unlock(&w->mu);
+    }
+    return NULL;
+}
+
+int cetris_v15_bake_packed_arrow(
+    CetrisPqHandle  *pq,
+    const CetrisBpe *bpe,
+    const char      *arrow_path,
+    const int32_t   *group_starts,
+    const int32_t   *group_ends,
+    int32_t          num_groups,
+    int32_t          batch_rows,
+    int32_t          seq_length,
+    int32_t          eos_id,
+    int32_t          append_eos,
+    int32_t          num_threads,
+    int64_t         *out_num_bins,
+    int64_t         *out_arrow_bytes
+) {
+    if (!pq || !bpe || !arrow_path || !group_starts || !group_ends || num_groups <= 0 || !out_num_bins || !out_arrow_bytes) {
+        return -1;
+    }
+    *out_num_bins = 0;
+    *out_arrow_bytes = 0;
+
+    int fd = open(arrow_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return -2;
+
+    int64_t total_bytes = 0;
+    FbBuf sfb;
+    uint32_t sfb_len = fb_build_packed_schema(&sfb);
+    uint32_t sprefix[2] = { 0xFFFFFFFFu, sfb_len };
+    struct iovec siov[2] = {
+        { sprefix, 8 },
+        { sfb.buf + sfb.head, sfb_len },
+    };
+    if (writev_all(fd, siov, 2, &total_bytes) != 0) {
+        close(fd);
+        return -3;
+    }
+
+    CetrisV13Session *sess = cetris_v13_session_create(
+        pq, bpe, batch_rows, seq_length, eos_id, append_eos, num_threads
+    );
+    if (!sess) {
+        close(fd);
+        return -4;
+    }
+
+    V15IpcWriter w;
+    memset(&w, 0, sizeof(w));
+    w.fd = fd;
+    w.arena = sess->arena;
+    w.total_bytes = total_bytes;
+    pthread_mutex_init(&w.mu, NULL);
+    pthread_cond_init(&w.cv_work, NULL);
+    pthread_cond_init(&w.cv_free, NULL);
+
+    pthread_t wtid;
+    if (pthread_create(&wtid, NULL, v15_ipc_writer_main, &w) != 0) {
+        pthread_cond_destroy(&w.cv_free);
+        pthread_cond_destroy(&w.cv_work);
+        pthread_mutex_destroy(&w.mu);
+        cetris_v13_session_destroy(sess);
+        close(fd);
+        return -5;
+    }
+
+    int rc = 0;
+    int64_t total_bins = 0;
+    for (int32_t gi = 0; gi < num_groups; gi++) {
+        int sidx = gi & 1;
+        pthread_mutex_lock(&w.mu);
+        while (w.slot_state[sidx] != 0) {
+            pthread_cond_wait(&w.cv_free, &w.mu);
+        }
+        int werr = w.error;
+        pthread_mutex_unlock(&w.mu);
+        if (werr != 0) { rc = werr; break; }
+
+        CetrisPqPackedResult res;
+        rc = cetris_v13_session_run_group(
+            sess, sidx, group_starts[gi], group_ends[gi],
+            (gi == num_groups - 1) ? 1 : 0, &res
+        );
+        if (rc != 0) break;
+
+        if (res.out_num_bins > 0) {
+            total_bins += res.out_num_bins;
+            pthread_mutex_lock(&w.mu);
+            w.slot_state[sidx] = 1;
+            w.q_slots[w.q_tail & 3] = sidx;
+            w.q_tail++;
+            pthread_cond_signal(&w.cv_work);
+            pthread_mutex_unlock(&w.mu);
+        }
+    }
+
+    pthread_mutex_lock(&w.mu);
+    w.stop = 1;
+    pthread_cond_signal(&w.cv_work);
+    pthread_mutex_unlock(&w.mu);
+    pthread_join(wtid, NULL);
+
+    if (rc == 0 && w.error != 0) rc = w.error;
+    if (rc == 0) {
+        uint32_t eos_mark[2] = { 0xFFFFFFFFu, 0u };
+        struct iovec eiov[1] = { { eos_mark, 8 } };
+        if (writev_all(fd, eiov, 1, &w.total_bytes) != 0) {
+            rc = -6;
+        }
+    }
+
+    pthread_cond_destroy(&w.cv_free);
+    pthread_cond_destroy(&w.cv_work);
+    pthread_mutex_destroy(&w.mu);
+    cetris_v13_session_destroy(sess);
+    if (close(fd) != 0 && rc == 0) rc = -7;
+
+    if (rc == 0) {
+        *out_num_bins = total_bins;
+        *out_arrow_bytes = w.total_bytes;
+    }
+    return rc;
 }
 
 #endif /* CETRIS_TU_PQ_V13 (v13 impl) */

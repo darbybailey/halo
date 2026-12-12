@@ -143,7 +143,7 @@ def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
         if model_dir and os.path.isfile(os.path.join(model_dir, "tokenizer.json")):
             try:
                 from halo.data.pipeline.cetris.cetris_py import _try_open_cetris_bpe
-                bpe_info = _try_open_cetris_bpe(model_dir, mode="dp" if config.pack_sequences else "tok")
+                bpe_info = _try_open_cetris_bpe(model_dir, mode="all")
                 if bpe_info is not None:
                     eos_id = int(bpe_info[3]) if bpe_info[3] is not None else None
                     if eos_id is None:

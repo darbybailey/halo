@@ -366,7 +366,7 @@ typedef struct {
     size_t         scratch_caps[32];
 } CetrisPqHandle;
 
-#if defined(CETRIS_TU_PQ_V13) || defined(CETRIS_TU_PQ_V14)
+#ifdef CETRIS_TU_PQ_V13
 static CetrisPqHandle *cetris_pq_open_mapped(
     const uint8_t *file_base,
     size_t file_size,

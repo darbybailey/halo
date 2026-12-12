@@ -30,9 +30,73 @@ static inline void hint_hp(void *ptr, size_t len) {
 }
 
 // ============================================================================
-// 1. Snappy block decompressor
+// 1. Branchless + PSHUFB Snappy block decompressor (v15.2, zero SIMD headers)
 // ============================================================================
+#ifdef __SSE4_2__
+typedef char v16qi __attribute__((vector_size(16)));
+static const uint8_t g_snappy_pat_gen[16][16] __attribute__((aligned(16))) = {
+    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+    {0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1},
+    {0,1,2,0,1,2,0,1,2,0,1,2,0,1,2,0},
+    {0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3},
+    {0,1,2,3,4,0,1,2,3,4,0,1,2,3,4,0},
+    {0,1,2,3,4,5,0,1,2,3,4,5,0,1,2,3},
+    {0,1,2,3,4,5,6,0,1,2,3,4,5,6,0,1},
+    {0,1,2,3,4,5,6,7,0,1,2,3,4,5,6,7},
+    {0,1,2,3,4,5,6,7,8,0,1,2,3,4,5,6},
+    {0,1,2,3,4,5,6,7,8,9,0,1,2,3,4,5},
+    {0,1,2,3,4,5,6,7,8,9,10,0,1,2,3,4},
+    {0,1,2,3,4,5,6,7,8,9,10,11,0,1,2,3},
+    {0,1,2,3,4,5,6,7,8,9,10,11,12,0,1,2},
+    {0,1,2,3,4,5,6,7,8,9,10,11,12,13,0,1},
+    {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,0},
+};
+static const uint8_t g_snappy_pat_rot[16][16] __attribute__((aligned(16))) = {
+    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+    {0,1,0,1,0,1,0,1,0,1,0,1,0,1,0,1},
+    {1,2,0,1,2,0,1,2,0,1,2,0,1,2,0,1},
+    {0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3},
+    {1,2,3,4,0,1,2,3,4,0,1,2,3,4,0,1},
+    {4,5,0,1,2,3,4,5,0,1,2,3,4,5,0,1},
+    {2,3,4,5,6,0,1,2,3,4,5,6,0,1,2,3},
+    {0,1,2,3,4,5,6,7,0,1,2,3,4,5,6,7},
+    {7,8,0,1,2,3,4,5,6,7,8,0,1,2,3,4},
+    {6,7,8,9,0,1,2,3,4,5,6,7,8,9,0,1},
+    {5,6,7,8,9,10,0,1,2,3,4,5,6,7,8,9},
+    {4,5,6,7,8,9,10,11,0,1,2,3,4,5,6,7},
+    {3,4,5,6,7,8,9,10,11,12,0,1,2,3,4,5},
+    {2,3,4,5,6,7,8,9,10,11,12,13,0,1,2,3},
+    {1,2,3,4,5,6,7,8,9,10,11,12,13,14,0,1},
+};
+#endif
+
+static uint32_t g_snappy_copy_tbl[256];
+static int g_snappy_tbl_ready = 0;
+
+static void snappy_init_tbl(void) {
+    for (uint32_t tag = 0; tag < 256; tag++) {
+        uint32_t t = tag & 3u;
+        if (t == 1u) {
+            uint32_t len = ((tag >> 2) & 7u) + 4u;
+            uint32_t hi  = (tag & 0xe0u) << 3;
+            g_snappy_copy_tbl[tag] = len | (1u << 8) | (hi << 16);
+        } else if (t == 2u) {
+            uint32_t len = (tag >> 2) + 1u;
+            g_snappy_copy_tbl[tag] = len | (2u << 8);
+        } else if (t == 3u) {
+            uint32_t len = (tag >> 2) + 1u;
+            g_snappy_copy_tbl[tag] = len | (4u << 8);
+        }
+    }
+    __atomic_store_n(&g_snappy_tbl_ready, 1, __ATOMIC_RELEASE);
+}
+
 static int snappy_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_cap, size_t *out_len) {
+    if (__builtin_expect(!__atomic_load_n(&g_snappy_tbl_ready, __ATOMIC_ACQUIRE), 0)) {
+        snappy_init_tbl();
+    }
     size_t pos = 0;
     uint32_t ulen = 0;
     int shift = 0;
@@ -44,45 +108,91 @@ static int snappy_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, s
     }
     if (ulen > dst_cap) return -1;
 
+    static const uint32_t mask_tbl[5] = { 0u, 0xFFu, 0xFFFFu, 0u, 0xFFFFFFFFu };
+    const uint32_t *ctbl = g_snappy_copy_tbl;
     size_t op = 0;
+
     while (pos < src_len) {
         uint8_t tag = src[pos++];
-        uint8_t type = tag & 0x03;
-        if (type == 0) {
-            size_t len = (size_t)(tag >> 2) + 1;
-            if (len > 60) {
-                size_t extra = len - 60;
+        uint8_t type = tag & 0x03u;
+        if (type == 0u) {
+            size_t len = (size_t)(tag >> 2) + 1u;
+            if (__builtin_expect(len <= 16u && pos + 16u <= src_len && op + 16u <= dst_cap, 1)) {
+                if (__builtin_expect(op + len > ulen, 0)) return -3;
+                memcpy(dst + op, src + pos, 16);
+                pos += len;
+                op += len;
+                continue;
+            }
+            if (len > 60u) {
+                size_t extra = len - 60u;
                 if (pos + extra > src_len) return -2;
                 len = 0;
                 for (size_t i = 0; i < extra; i++) len |= (size_t)src[pos++] << (8 * i);
-                len += 1;
+                len += 1u;
             }
             if (pos + len > src_len || op + len > ulen) return -3;
             memcpy(dst + op, src + pos, len);
             pos += len;
             op += len;
         } else {
-            size_t len = 0, off = 0;
-            if (type == 1) {
-                if (pos >= src_len) return -4;
-                len = ((size_t)(tag >> 2) & 0x07) + 4;
-                off = ((size_t)(tag & 0xe0) << 3) | (size_t)src[pos++];
-            } else if (type == 2) {
-                if (pos + 2 > src_len) return -5;
-                len = (size_t)(tag >> 2) + 1;
-                off = (size_t)src[pos] | ((size_t)src[pos + 1] << 8);
-                pos += 2;
+            size_t len, off;
+            if (__builtin_expect(pos + 4u <= src_len, 1)) {
+                uint32_t ent = ctbl[tag];
+                len = (size_t)(ent & 0xFFu);
+                size_t extra = (size_t)((ent >> 8) & 0xFFu);
+                uint32_t raw;
+                memcpy(&raw, src + pos, 4);
+                off = (size_t)(ent >> 16) + (size_t)(raw & mask_tbl[extra]);
+                pos += extra;
             } else {
-                if (pos + 4 > src_len) return -6;
-                len = (size_t)(tag >> 2) + 1;
-                off = (size_t)src[pos] | ((size_t)src[pos + 1] << 8) |
-                      ((size_t)src[pos + 2] << 16) | ((size_t)src[pos + 3] << 24);
-                pos += 4;
+                if (type == 1u) {
+                    if (pos >= src_len) return -4;
+                    len = ((size_t)(tag >> 2) & 0x07u) + 4u;
+                    off = ((size_t)(tag & 0xe0u) << 3) | (size_t)src[pos++];
+                } else if (type == 2u) {
+                    if (pos + 2u > src_len) return -5;
+                    len = (size_t)(tag >> 2) + 1u;
+                    off = (size_t)src[pos] | ((size_t)src[pos + 1] << 8);
+                    pos += 2u;
+                } else {
+                    if (pos + 4u > src_len) return -6;
+                    len = (size_t)(tag >> 2) + 1u;
+                    off = (size_t)src[pos] | ((size_t)src[pos + 1] << 8) |
+                          ((size_t)src[pos + 2] << 16) | ((size_t)src[pos + 3] << 24);
+                    pos += 4u;
+                }
             }
-            if (off == 0 || off > op || op + len > ulen) return -7;
+            if (__builtin_expect(off == 0u || off > op || op + len > ulen, 0)) return -7;
             uint8_t *d = dst + op;
             const uint8_t *s = d - off;
-            if (off >= len) {
+            if (__builtin_expect(off >= 16u && op + 16u <= dst_cap, 1)) {
+                if (__builtin_expect(len <= 16u, 1)) {
+                    memcpy(d, s, 16);
+                } else if (op + len + 16u <= dst_cap) {
+                    for (size_t k = 0; k < len; k += 16u) memcpy(d + k, s + k, 16);
+                } else {
+                    for (size_t k = 0; k < len; k += 16u) {
+                        size_t chunk = (len - k < 16u) ? (len - k) : 16u;
+                        memcpy(d + k, s + k, chunk);
+                    }
+                }
+#ifdef __SSE4_2__
+            } else if (__builtin_expect(off < 16u && op >= 16u && op + len + 16u <= dst_cap, 1)) {
+                v16qi pat, gen, rot;
+                memcpy(&pat, s, 16);
+                memcpy(&gen, g_snappy_pat_gen[off], 16);
+                pat = __builtin_ia32_pshufb128(pat, gen);
+                memcpy(d, &pat, 16);
+                if (len > 16u) {
+                    memcpy(&rot, g_snappy_pat_rot[off], 16);
+                    for (size_t k = 16u; k < len; k += 16u) {
+                        pat = __builtin_ia32_pshufb128(pat, rot);
+                        memcpy(d + k, &pat, 16);
+                    }
+                }
+#endif
+            } else if (off >= len) {
                 memcpy(d, s, len);
             } else {
                 for (size_t i = 0; i < len; i++) d[i] = s[i];
@@ -594,7 +704,7 @@ static CetrisPqHandle *cetris_pq_open_mapped(
     StrSlice *dict_slices = NULL;
     int32_t dict_len = 0;
     if (has_dict) {
-        dict_buf = (uint8_t *)malloc((size_t)dict_desc.uncomp_size + 16);
+        dict_buf = (uint8_t *)malloc((size_t)dict_desc.uncomp_size + 64);
         size_t d_ulen = 0;
         if (!dict_buf || snappy_decompress(file_base + dict_desc.data_offset, (size_t)dict_desc.comp_size,
                                            dict_buf, (size_t)dict_desc.uncomp_size, &d_ulen) != 0) {
@@ -1493,6 +1603,7 @@ static inline void fb_push_i32(FbBuf *fb, int32_t v)  { fb_push_bytes(fb, &v, 4)
 static inline void fb_push_i64(FbBuf *fb, int64_t v)  { fb_push_bytes(fb, &v, 8); }
 
 static uint32_t fb_create_string(FbBuf *fb, const char *s) {
+    fb_align(fb, 4u);
     uint32_t len = (uint32_t)strlen(s);
     uint32_t pad = (4u - ((len + 1u) & 3u)) & 3u;
     fb->head -= pad;

@@ -142,7 +142,7 @@ def _load_build_lib() -> ctypes.CDLL:
     if _BUILD_LIB is not None:
         return _BUILD_LIB
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
-    so_path = Path("/tmp") / f"libcetris_build_v15_0_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_build_v15_2_{os.getuid()}.so"
     if not so_path.exists() or so_path.stat().st_mtime < bpe_src.stat().st_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
         subprocess.run(
@@ -235,7 +235,7 @@ def _load_bpe_lib(dialect_group: str = "all", mode: str = "all") -> ctypes.CDLL:
         return cached
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
     pq_src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_v15_0_{dialect_group}_{mode}_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_v15_2_{dialect_group}_{mode}_{os.getuid()}.so"
     latest_mtime = max(bpe_src.stat().st_mtime, pq_src.stat().st_mtime)
     if not so_path.exists() or so_path.stat().st_mtime < latest_mtime:
         pid = os.getpid()
@@ -409,9 +409,9 @@ def _try_open_cetris_bpe(model_dir: str, mode: str = "all") -> tuple[ctypes.CDLL
         key = hashlib.sha256(
             f"{os.path.realpath(tok_json)}:{st.st_size}:{st.st_mtime_ns}".encode()
         ).hexdigest()[:16]
-        bin_path = f"/tmp/cetris_bpe_v8_{os.getuid()}_{key}.bin"
-        meta_path = f"/tmp/cetris_bpe_v8_{os.getuid()}_{key}.meta.json"
-        unsup_path = f"/tmp/cetris_bpe_v8_{os.getuid()}_{key}.unsupported"
+        bin_path = f"/tmp/cetris_bpe_v9_{os.getuid()}_{key}.bin"
+        meta_path = f"/tmp/cetris_bpe_v9_{os.getuid()}_{key}.meta.json"
+        unsup_path = f"/tmp/cetris_bpe_v9_{os.getuid()}_{key}.unsupported"
         if os.path.isfile(unsup_path):
             return None
 

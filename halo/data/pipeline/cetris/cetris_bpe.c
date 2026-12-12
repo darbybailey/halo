@@ -95,6 +95,9 @@ typedef struct {
 #define PCACHE_MASK (PCACHE_SIZE - 1u)
 #endif
 
+#define CETRIS_MERGE_SAFE_BIT 0x80000000u
+#define CETRIS_MERGE_ID_MASK  0x7FFFFFFFu
+
 typedef struct {
     uint32_t hash;
     uint32_t toks[2];
@@ -102,6 +105,28 @@ typedef struct {
     uint8_t  n_toks;
     uint8_t  bytes[18];
 } PieceCacheEntry; /* exact 32 bytes */
+
+static inline int cetris_eq_short(const uint8_t *a, const uint8_t *b, size_t n) {
+    if (n >= 8) {
+        uint64_t x0, y0, x1, y1;
+        memcpy(&x0, a, 8); memcpy(&y0, b, 8);
+        memcpy(&x1, a + n - 8, 8); memcpy(&y1, b + n - 8, 8);
+        if (((x0 ^ y0) | (x1 ^ y1)) != 0) return 0;
+        if (n <= 16) return 1;
+        uint32_t xm, ym;
+        memcpy(&xm, a + 8, 4); memcpy(&ym, b + 8, 4);
+        return xm == ym;
+    }
+    if (n >= 4) {
+        uint32_t x0, y0, x1, y1;
+        memcpy(&x0, a, 4); memcpy(&y0, b, 4);
+        memcpy(&x1, a + n - 4, 4); memcpy(&y1, b + n - 4, 4);
+        return ((x0 ^ y0) | (x1 ^ y1)) == 0;
+    }
+    if (n == 3) return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+    if (n == 2) return a[0] == b[0] && a[1] == b[1];
+    return n == 0 || a[0] == b[0];
+}
 
 #define GEMMA_PCACHE_SIZE (1u << 14)
 #define GEMMA_PCACHE_MASK (GEMMA_PCACHE_SIZE - 1u)
@@ -311,12 +336,88 @@ static inline int lookup_merge(const CetrisBpe *bpe, uint32_t left, uint32_t rig
         uint64_t k = ht[idx].key;
         if (k == key) {
             *out_rank = ht[idx].rank;
-            *out_merged = ht[idx].merged;
+            *out_merged = ht[idx].merged & CETRIS_MERGE_ID_MASK;
             return 1;
         }
         if (k == 0xFFFFFFFFFFFFFFFFULL) return 0;
         idx = (idx + 1u) & mask;
     }
+}
+
+static inline uint64_t lookup_merge_pv(const CetrisBpe *bpe, uint32_t left, uint32_t right) {
+    uint64_t key = ((uint64_t)left << 32) | (uint64_t)right;
+    uint64_t h = key * 11400714819323198485ULL;
+    uint32_t idx = (uint32_t)(h >> 32) & bpe->ht_mask;
+    const MergeEntry *ht = bpe->ht;
+    uint32_t mask = bpe->ht_mask;
+    for (;;) {
+        uint64_t k = ht[idx].key;
+        if (k == key) {
+            return ((uint64_t)ht[idx].rank << 32) | (uint64_t)ht[idx].merged;
+        }
+        if (k == 0xFFFFFFFFFFFFFFFFULL) return 0xFFFFFFFFFFFFFFFFULL;
+        idx = (idx + 1u) & mask;
+    }
+}
+
+/* v15.2: Bit-exact cached-pval + SAFE-bit merge_multipass BPE for short pieces */
+static inline size_t bpe_merge_multipass(const CetrisBpe *bpe, uint32_t *ids, uint64_t *pval, size_t m) {
+    if (m <= 1) return m;
+    for (size_t i = 0; i + 1 < m; i++) {
+        pval[i] = lookup_merge_pv(bpe, ids[i], ids[i + 1]);
+    }
+    while (m > 1) {
+        uint64_t best_pv = 0xFFFFFFFFFFFFFFFFULL;
+        size_t best_i = 0;
+        for (size_t i = 0; i + 1 < m; i++) {
+            if (pval[i] < best_pv) {
+                best_pv = pval[i];
+                best_i = i;
+            }
+        }
+        if (best_pv == 0xFFFFFFFFFFFFFFFFULL) break;
+        uint32_t raw_m = (uint32_t)best_pv;
+        uint32_t merged_id = raw_m & CETRIS_MERGE_ID_MASK;
+
+        if ((raw_m & CETRIS_MERGE_SAFE_BIT) && best_i + 2 < m) {
+            size_t w = best_i;
+            size_t r = best_i;
+            int prev_dirty = 0;
+            while (r < m) {
+                if (r + 1 < m && pval[r] == best_pv) {
+                    ids[w] = merged_id;
+                    if (w > 0) pval[w - 1] = lookup_merge_pv(bpe, ids[w - 1], merged_id);
+                    prev_dirty = 1;
+                    r += 2;
+                    w++;
+                } else {
+                    uint32_t tok = ids[r];
+                    ids[w] = tok;
+                    if (prev_dirty) {
+                        pval[w - 1] = lookup_merge_pv(bpe, ids[w - 1], tok);
+                        prev_dirty = 0;
+                    } else if (w > best_i) {
+                        pval[w - 1] = pval[r - 1];
+                    }
+                    r++;
+                    w++;
+                }
+            }
+            m = w;
+        } else {
+            ids[best_i] = merged_id;
+            if (best_i + 2 < m) {
+                memmove(&ids[best_i + 1], &ids[best_i + 2], (m - best_i - 2) * sizeof(uint32_t));
+                if (best_i + 3 < m) {
+                    memmove(&pval[best_i + 1], &pval[best_i + 2], (m - best_i - 3) * sizeof(uint64_t));
+                }
+            }
+            m--;
+            if (best_i > 0) pval[best_i - 1] = lookup_merge_pv(bpe, ids[best_i - 1], merged_id);
+            if (best_i + 1 < m) pval[best_i] = lookup_merge_pv(bpe, merged_id, ids[best_i + 1]);
+        }
+    }
+    return m;
 }
 
 static inline void free_gemma_scratch(GemmaScratch *gs) {
@@ -381,6 +482,22 @@ int64_t cetris_bpe_build_bin(
         ht[i].rank = 0;
         ht[i].merged = 0;
     }
+    uint32_t *min_use = NULL;
+    uint32_t max_tok_id = 0;
+    if (n_merges > 0) {
+        for (uint32_t r = 0; r < n_merges; r++) {
+            if (merge_left[r] > max_tok_id) max_tok_id = merge_left[r];
+            if (merge_right[r] > max_tok_id) max_tok_id = merge_right[r];
+            if (merge_out[r] > max_tok_id) max_tok_id = merge_out[r];
+        }
+        min_use = (uint32_t *)malloc(((size_t)max_tok_id + 1u) * sizeof(uint32_t));
+        if (!min_use) { free(ht); return -1; }
+        memset(min_use, 0xFF, ((size_t)max_tok_id + 1u) * sizeof(uint32_t));
+        for (uint32_t r = 0; r < n_merges; r++) {
+            if (min_use[merge_left[r]] == 0xFFFFFFFFu)  min_use[merge_left[r]] = r;
+            if (min_use[merge_right[r]] == 0xFFFFFFFFu) min_use[merge_right[r]] = r;
+        }
+    }
     for (uint32_t r = 0; r < n_merges; r++) {
         uint64_t key = ((uint64_t)merge_left[r] << 32) | (uint64_t)merge_right[r];
         uint64_t h = key * 11400714819323198485ULL;
@@ -388,8 +505,10 @@ int64_t cetris_bpe_build_bin(
         while (ht[idx].key != 0xFFFFFFFFFFFFFFFFULL) idx = (idx + 1u) & ht_mask;
         ht[idx].key = key;
         ht[idx].rank = r;
-        ht[idx].merged = merge_out[r];
+        uint32_t safe_bit = (min_use && min_use[merge_out[r]] > r) ? CETRIS_MERGE_SAFE_BIT : 0u;
+        ht[idx].merged = merge_out[r] | safe_bit;
     }
+    free(min_use);
 
     size_t direct_size = (size_t)1u << direct_bits;
     uint32_t direct_mask = (uint32_t)(direct_size - 1u);
@@ -622,7 +741,7 @@ int64_t cetris_bpe_build_bin(
     BpeHeader hdr;
     memset(&hdr, 0, sizeof(hdr));
     hdr.magic = 0x43425045u;
-    hdr.version = 8u;
+    hdr.version = 9u;
     hdr.ht_mask = ht_mask;
     hdr.n_special = n_special;
     hdr.direct_mask = direct_mask;
@@ -1546,31 +1665,12 @@ static void encode_piece_slow(const CetrisBpe *bpe, const uint8_t *s, size_t n,
     }
 
     uint32_t stack_buf[128];
+    uint64_t pval_stack[128];
     uint32_t *ids = (n <= 128) ? stack_buf : (uint32_t *)malloc(n * sizeof(uint32_t));
+    uint64_t *pval = (n <= 128) ? pval_stack : (uint64_t *)malloc(n * sizeof(uint64_t));
     for (size_t i = 0; i < n; i++) ids[i] = bpe->byte_to_id[s[i]];
 
-    size_t m = n;
-    while (m > 1) {
-        uint32_t best_rank = 0xFFFFFFFFu;
-        uint32_t best_merged = 0;
-        size_t best_pos = (size_t)-1;
-        for (size_t i = 0; i + 1 < m; i++) {
-            uint32_t r, mg;
-            if (lookup_merge(bpe, ids[i], ids[i + 1], &r, &mg)) {
-                if (r < best_rank) {
-                    best_rank = r;
-                    best_merged = mg;
-                    best_pos = i;
-                }
-            }
-        }
-        if (best_pos == (size_t)-1) break;
-        ids[best_pos] = best_merged;
-        if (best_pos + 2 < m) {
-            memmove(&ids[best_pos + 1], &ids[best_pos + 2], (m - best_pos - 2) * sizeof(uint32_t));
-        }
-        m--;
-    }
+    size_t m = bpe_merge_multipass(bpe, ids, pval, n);
 
     if (pe && m <= 2) {
         pe->hash = ph;
@@ -1584,6 +1684,7 @@ static void encode_piece_slow(const CetrisBpe *bpe, const uint8_t *s, size_t n,
     memcpy(out->data + out->len, ids, m * sizeof(uint32_t));
     out->len += m;
     if (ids != stack_buf) free(ids);
+    if (pval != pval_stack) free(pval);
 }
 
 static inline void encode_piece(const CetrisBpe *bpe, const uint8_t *s, size_t n,
@@ -2157,9 +2258,10 @@ static void encode_gemma4_piece_slow(const CetrisBpe *bpe, const uint8_t *s, siz
     const uint32_t *bmp = bpe->bmp_to_id;
     const uint32_t *b2id = bpe->byte_to_id;
 
-    /* Fast register/L1 stack path for short word pieces (n <= 48) */
-    if (__builtin_expect(len <= 48, 1)) {
+    /* Fast L1 stack path with cached-pval + SAFE-bit merge_multipass (len <= 64) */
+    if (__builtin_expect(len <= 64, 1)) {
         uint32_t ids[64];
+        uint64_t pval[64];
         size_t n = 0, pos = 0;
         while (pos < len) {
             uint8_t c0 = s[pos];
@@ -2179,21 +2281,7 @@ static void encode_gemma4_piece_slow(const CetrisBpe *bpe, const uint8_t *s, siz
                 pos += st;
             }
         }
-        size_t m = n;
-        while (m > 1) {
-            uint32_t best_r = 0xFFFFFFFFu, best_m = 0;
-            size_t best_i = (size_t)-1;
-            for (size_t i = 0; i + 1 < m; i++) {
-                uint32_t r, mg;
-                if (lookup_merge(bpe, ids[i], ids[i + 1], &r, &mg) && r < best_r) {
-                    best_r = r; best_m = mg; best_i = i;
-                }
-            }
-            if (best_i == (size_t)-1) break;
-            ids[best_i] = best_m;
-            if (best_i + 2 < m) memmove(&ids[best_i + 1], &ids[best_i + 2], (m - best_i - 2) * sizeof(uint32_t));
-            m--;
-        }
+        size_t m = bpe_merge_multipass(bpe, ids, pval, n);
         if (ge && m <= 6) {
             ge->hash = ph;
             ge->len = (uint8_t)len;
@@ -2311,7 +2399,7 @@ static inline void encode_gemma4_piece(const CetrisBpe *bpe, const uint8_t *s, s
         ph = (n <= 18) ? hash_bytes32(s, n) : hash_bytes_full32(s, n);
         ge = &gpcache[ph & GEMMA_PCACHE_MASK];
         if (__builtin_expect(ge->hash == ph && ge->len == (uint8_t)n &&
-                             memcmp(ge->bytes, s, n) == 0, 1)) {
+                             ((n <= 18) ? cetris_eq_short(ge->bytes, s, n) : (memcmp(ge->bytes, s, n) == 0)), 1)) {
             uint8_t m = ge->n_toks;
             vec_ensure(out, m);
             memcpy(out->data + out->len, ge->toks, m * sizeof(uint32_t));
@@ -2672,7 +2760,7 @@ CetrisBpe *cetris_bpe_open(const char *path) {
     if (base == MAP_FAILED) return NULL;
 
     const BpeHeader *hdr = (const BpeHeader *)base;
-    if (hdr->magic != 0x43425045u || hdr->version != 8u || hdr->hash_mode != (uint32_t)HASH_MODE) {
+    if (hdr->magic != 0x43425045u || hdr->version != 9u || hdr->hash_mode != (uint32_t)HASH_MODE) {
         munmap(base, (size_t)st.st_size);
         return NULL;
     }

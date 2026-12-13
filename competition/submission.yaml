@@ -45,7 +45,8 @@ partner:
   url: https://halo-white-circle-cetris-lab.lovable.app/
   video: ''
 final_review: true
-trajectories: []
+trajectories:
+  - "https://huggingface.co/spaces/darbybailey/cetris-halo-report/resolve/main/trajectories.tar.gz"
 builds_on: []
 writeup: https://huggingface.co/spaces/darbybailey/cetris-halo-report
 artifacts:

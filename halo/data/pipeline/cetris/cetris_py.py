@@ -142,7 +142,7 @@ def _load_build_lib() -> ctypes.CDLL:
     if _BUILD_LIB is not None:
         return _BUILD_LIB
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
-    so_path = Path("/tmp") / f"libcetris_build_v15_2_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_build_v15_3_{os.getuid()}.so"
     if not so_path.exists() or so_path.stat().st_mtime < bpe_src.stat().st_mtime:
         tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
         subprocess.run(
@@ -228,14 +228,13 @@ def _peek_dialect_group(tok_json: str) -> str:
 
 
 def _load_bpe_lib(dialect_group: str = "all", mode: str = "all") -> ctypes.CDLL:
-    mode = "all"
     key = (dialect_group, mode)
     cached = _BPE_LIBS.get(key)
     if cached is not None:
         return cached
     bpe_src = Path(__file__).with_name("cetris_bpe.c")
     pq_src = Path(__file__).with_name("cetris_parquet.c")
-    so_path = Path("/tmp") / f"libcetris_v15_2_{dialect_group}_{mode}_{os.getuid()}.so"
+    so_path = Path("/tmp") / f"libcetris_v15_3_{dialect_group}_{mode}_{os.getuid()}.so"
     latest_mtime = max(bpe_src.stat().st_mtime, pq_src.stat().st_mtime)
     if not so_path.exists() or so_path.stat().st_mtime < latest_mtime:
         pid = os.getpid()
@@ -270,11 +269,18 @@ def _load_bpe_lib(dialect_group: str = "all", mode: str = "all") -> ctypes.CDLL:
                 objs.append(o)
                 cmds.append(hot + flags + [str(bpe_src), "-o", str(o)])
 
-        o13 = so_path.with_suffix(f".{pid}.pq_v13.o")
-        o14 = so_path.with_suffix(f".{pid}.pq_v14.o")
-        objs.extend([o13, o14])
-        cmds.append(hot + ["-DCETRIS_FUSED_BPE", "-DCETRIS_TU_PQ_V13", str(pq_src), "-o", str(o13)])
-        cmds.append(hot + ["-DCETRIS_FUSED_BPE", "-DCETRIS_TU_PQ_V14", str(pq_src), "-o", str(o14)])
+        if mode == "dp":
+            o13 = so_path.with_suffix(f".{pid}.pq_v13.o")
+            objs.append(o13)
+            cmds.append(hot + ["-DCETRIS_FUSED_BPE", "-DCETRIS_TU_PQ_V13", str(pq_src), "-o", str(o13)])
+        elif mode == "tok":
+            o14 = so_path.with_suffix(f".{pid}.pq_v14.o")
+            objs.append(o14)
+            cmds.append(hot + ["-DCETRIS_FUSED_BPE", "-DCETRIS_TU_PQ_V14", str(pq_src), "-o", str(o14)])
+        else:
+            o_all = so_path.with_suffix(f".{pid}.pq_all.o")
+            objs.append(o_all)
+            cmds.append(hot + ["-DCETRIS_FUSED_BPE", "-DCETRIS_TU_PQ_V13", "-DCETRIS_TU_PQ_V14", str(pq_src), "-o", str(o_all)])
 
         procs = [subprocess.Popen(c) for c in cmds]
         if any(p.wait() != 0 for p in procs):
@@ -703,7 +709,7 @@ def run_cetris_direct_text_bake(
 
     n_chunks = max(16, num_proc * 2)
 
-    bpe_info = _try_open_cetris_bpe(model_dir, mode="all")
+    bpe_info = _try_open_cetris_bpe(model_dir, mode="dp")
     pq_handle = 0
     pq_lib = None
     c_chunks = None
@@ -1078,7 +1084,7 @@ def run_cetris_direct_tokenization(
         model_dir = getattr(tokenizer, "name_or_path", None)
         if not model_dir or not os.path.isdir(model_dir):
             return None
-        bpe_info = _try_open_cetris_bpe(model_dir, mode="all")
+        bpe_info = _try_open_cetris_bpe(model_dir, mode="tok")
         if bpe_info is None:
             return None
         owns_bpe = True

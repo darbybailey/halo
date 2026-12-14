@@ -47,3 +47,7 @@ The [twelve-leaf example](boundary12/README.md) separates a bidirectional mean-a
 ## Additional checks
 
 The [timed replay](reproduction/README.md) reproduced every primary prediction. The [ten-leaf study](atlas98/README.md) covers all 98 shapes with 14 models, including 12 additional fits. It is separate from the original six-to-nine-leaf endpoint.
+
+## Worst-case bounds
+
+The [weighted examples and substitution proof](weighted/README.md) give a 51-leaf instance with 154 versus 174 crossings, and a family with asymptotic excess greater than $n^2/79$. These results concern the specified two-sided heuristic. Use `python -B cetris_bio/weighted/verify.py` to verify the numerical claims with standard Python.

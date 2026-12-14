@@ -50,4 +50,4 @@ The [timed replay](reproduction/README.md) reproduced every primary prediction. 
 
 ## Worst-case bounds
 
-The [weighted examples and substitution proof](weighted/README.md) give a 51-leaf instance with 154 versus 174 crossings, and a family with asymptotic excess greater than $n^2/79$. These results concern the specified two-sided heuristic. Use `python -B cetris_bio/weighted/verify.py` to verify the numerical claims with standard Python.
+The [weighted examples and substitution proof](weighted/README.md) give a 51-leaf instance with 154 versus 174 crossings, a ratio above 1.15 on a larger example, and a family with asymptotic excess greater than $n^2/70$. The limiting worst-case excess divided by $n^2$ is at most $3/2-2\log 2$. These results concern the specified two-sided heuristic. Use `python -B cetris_bio/weighted/verify.py` to verify the numerical claims with standard Python.

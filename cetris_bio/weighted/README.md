@@ -8,13 +8,13 @@ Consider two rooted full binary trees whose leaves correspond bijectively. A lay
 
 Define the following bidirectional rule. Enumerate all layouts on one side and assign ranks starting at zero. On the other side compare the two child blocks of each internal vertex by mean rank and by median rank. For an even block use the average of the two central ranks. If both statistics strictly prefer the same block first, follow that choice. Otherwise choose the cheaper orientation by exact inversion counting. Either choice is allowed when the costs tie. Repeat with the sides exchanged. Write $H$ for the smallest cost seen in either direction.
 
-A 51-leaf instance has $C=154$ and $H=174$. Its ratio $87/77$ exceeds $9/8$. A different example exceeds $1.13$. Let $E_n$ be the largest $H-C$ over all such pairs with $n$ leaves. The limit $L=\lim_{n\to\infty} E_n/n^2$ exists. The certificates and the substitution argument below give
+A 51-leaf instance has $C=154$ and $H=174$. Its ratio $87/77$ exceeds $9/8$. A 9,640-leaf example has ratio $1196351/1038160$, or 1.152376 to six decimal places. Let $E_n$ be the largest $H-C$ over all such pairs with $n$ leaves. The limit $L=\lim_{n\to\infty} E_n/n^2$ exists. The certificates and the substitution argument below give
 
 $$
-\frac{955473}{75423590}\le L\le\frac14.
+\frac{1114755}{77647684}\le L\le\tfrac32-2\log 2.
 $$
 
-In particular, for every sufficiently large $n$ there is an example with **more than $n^2/79$ extra crossings**. These are lower bounds on worst cases. The exact limiting value and the supremal ratio are not determined here. We make no claim of priority or of external peer review.
+In particular, for every sufficiently large $n$ there is an example with **more than $n^2/70$ extra crossings**. The lower bounds describe worst cases. The exact limiting value and the supremal ratio are not determined here. We make no claim of priority or of external peer review.
 
 ## Finite certificates
 
@@ -24,8 +24,8 @@ Each row in [bounds.json](bounds.json) gives two small trees on labels 0 through
 |---|---:|---:|---:|---:|---:|
 | Short ratio | 51 | 154 | 174 | 174 | 20 |
 | Short additive | 56 | 319 | 351 | 351 | 32 |
-| Larger ratio | 5,452 | 1,385,574 | 1,569,422 | 1,569,422 | 183,848 |
-| Nested construction | 9,212 | 8,510,965 | 9,466,438 | 9,466,438 | 955,473 |
+| Larger ratio | 9,640 | 4,152,640 | 4,785,404 | 4,785,404 | 632,764 |
+| Nested construction | 9,638 | 7,594,841 | 8,709,596 | 8,709,596 | 1,114,755 |
 
 The short ratio example is given explicitly below. The weights follow numerical label order.
 
@@ -62,7 +62,7 @@ $$
 =\frac{g}{N^2-S}\left(1-\left(\frac{S}{N^2}\right)^d\right).
 $$
 
-For the 56-leaf example, $S=352$, so its limiting coefficient is $32/(56^2-352)=1/87$. For the 9,212-leaf example, $S=9,437,354$ and $g=955,473$. This gives $955,473/75,423,590>1/79$.
+For the 56-leaf example, $S=352$, so its limiting coefficient is $32/(56^2-352)=1/87$. For the 9,638-leaf example, $S=15243360$ and $g=1114755$. This gives $1114755/77647684>1/70$.
 
 To prove convergence for every size, fix $k$ and uniformly expand an extremal $k$-leaf example by $\lfloor n/k\rfloor$. Add any remaining matched leaves one by one as new singleton siblings of the entire previous pair at the root. Their ranks are at an extreme. They can contribute zero crossings, and the rule always places each on the matching side. All old ranks change by at most a common translation at each addition. Thus
 
@@ -81,9 +81,57 @@ For the equality, the nested construction bounds every displayed quotient above 
 
 ## Universal upper bounds
 
-Fix the opposite order in a globally optimal pair. If the rule follows a strict median comparison, at least half the ranks in the earlier child are at most its median and at least half in the later child are at least its median. Thus at least $ab/4$ pairs are concordant. If the chosen orientation is worse, its cost is at most $3ab/4$ while the better orientation costs at least $ab/4$. The local excess is at most $ab/2$, and the local cost is at most three times optimal. All exact fallback decisions satisfy both inequalities as well.
+Take an optimal pair and fix one of its orders. At any vertex an exact decision incurs no excess. Suppose instead that the rule puts child $A$ before child $B$ by strict agreement, and this is wrong. Let $a,b$ be their sizes, $s=a+b$, and $c$ the fraction of cross-child pairs having the $A$ rank smaller. The chosen orientation costs $ab(1-c)$ and the optimal orientation costs $abc$. The excess is $ab\delta$, where $\delta=1-2c>0$.
 
-Sum over vertices using $\sum ab=\binom n2$. The rule considers this fixed order, so $H-C\le n(n-1)/4$ and $H\le3C$. In particular a zero optimum remains zero. This also supplies boundedness in the convergence argument. Since $H/C$ is preserved by uniform expansion and singleton extension for $C>0$, the maximum positive-optimum ratio likewise converges to its supremum.
+### A prefix bound from the median
+
+In any initial segment of the opposite order let $p$ and $q$ be the proportions of $A$ and $B$ already seen. Because the median of $A$ is strictly smaller than the median of $B$, a cut between them has at least half of $A$ on its left and at least half of $B$ on its right. In particular $c\ge 1/4$. More strongly, every initial segment satisfies
+
+$$
+c\ge \tfrac14+\tfrac12(p-q).
+$$
+
+Indeed the segment itself accounts for a fraction $p(1-q)$ of concordant pairs among all cross-child pairs. When $p\ge1/2\ge q$, this exceeds or equals the claimed bound by $(p-1/2)(1/2-q)$. When $p<1/2$, count also the $A$ leaves after the segment but before the cut paired with $B$ leaves after that cut. This adds at least $(1/2-p)/2$, leaving a surplus $q(1/2-p)$. When $q>1/2$, use the $A$ leaves before the cut paired with the additional $B$ leaves through the end of the segment. This adds at least $(q-1/2)/2$, leaving a surplus $(1-p)(q-1/2)$. These cases exhaust the possibilities.
+
+### The mean constraint
+
+Delete the $n-s$ outside ranks, preserving order and compressing ranks. The compressed mean of $B$ minus that of $A$ is $s(c-1/2)$, since the sum of compressed $B$ ranks is $\binom b2+abc$ and that of $A$ is $\binom a2+ab(1-c)$. Restoring any outside rank changes that difference by $p-q$ for the segment just before it. The prefix bound gives $p-q\le2c-1/2=1/2-\delta$. Strict agreement requires a positive final difference. Hence
+
+$$
+0<-\frac{s\delta}2+(n-s)\left(\frac12-\delta\right),
+\qquad
+\delta< f(s/n),\qquad f(x)=\frac{1-x}{2-x}.
+$$
+
+The root cannot be wrong. The weaker bound $c\ge1/4$ gives a local cost ratio of at most three. Summing costs over all vertices yields $H\le 3C$, including $C=0$.
+
+### Sum over the tree
+
+For every integer $k\ge0$, summing over internal vertices gives
+
+$$
+\sum ab\,s^k\ge\frac{n^{k+2}-n}{k+2}.
+$$
+
+Compare coefficients of $a^{j+1}b^{k-j+1}$ for $0\le j\le k$ in $(k+2)ab(a+b)^k\ge (a+b)^{k+2}-a^{k+2}-b^{k+2}$. The comparison reduces to $(j+1)(k+1-j)\ge k+1$. The right side telescopes over the tree. Equality holds for $k=0$.
+
+Expand $f(x)=1-\sum_{k\ge0}x^k/2^{k+1}$, uniformly for $0\le x\le1$. The moment inequalities give $\sum ab(s/n)^k\ge n^2\int_{1/n}^1 t^{k+1}\,dt$. Use equality for the initial constant and the lower bounds for the subtracted terms. Apply this to a tree attaining $E_n$. The rule tests the chosen optimal opposite order, giving for $n\ge2$
+
+$$
+E_n\le\sum ab\, f(s/n)
+\le n^2\int_{1/n}^1 t f(t)\,dt
+< n^2\left(\tfrac32-2\log 2\right).
+$$
+
+The logarithm is natural. The factor is approximately 0.113705639. This supplies boundedness in the convergence argument. Since uniform expansion and singleton extension preserve $H/C$ for positive optimum, the maximum ratio at size $n$ likewise converges to its supremum.
+
+### Directed searches and the ratio
+
+Write $D_1,D_2$ for the two directed minima. The supremum of $H/C$ for $C>0$ equals the supremum of $(D_1+D_2)/(2C)$. One inequality follows from minimum versus average. For the other, join a pair and its left-right exchange as siblings at new roots on the two sides, using separate leaf labels. Aligning the two copies costs zero at the root and the rule does so for any fixed order. Within each copy the outside ranks cause at most a translation. The joined pair has exact cost $2C$ and both directed costs $D_1+D_2$.
+
+## Related work and scope
+
+Venkatachalam, Apple, St. John and Gusfield study fixed-side optimization and other tanglegram algorithms in [Untangling tanglegrams](https://doi.org/10.1109/TCBB.2010.57). Theorem 7 in their [earlier manuscript](https://stjohn.github.io/research/isbra-tanglegrams-revised.pdf) uses repeated leaf replacement to exhibit quadratic error for a seesaw method. The result here concerns exhaustive fixed-side enumeration combined with the stated strict agreement and fallback rule. The median convention and the two directions matter. The [extremal crossing number problem](https://doi.org/10.37236/12194) maximizes the optimum itself. Our quantity measures excess over that optimum.
 
 ## Reproduce
 
@@ -94,3 +142,5 @@ python3 -B verify.py
 ```
 
 [proof.py](proof.py) computes the two directional values with exact integer arithmetic, then independently checks the optimum by evaluating weighted disagreement on all 4,194,304 pairs of block orders per certificate. [expanded.py](expanded.py) checks the two smaller examples using individual matched leaves, reversing selected blocks internally and recomputing medians directly. [verify.py](verify.py) also checks the recurrence against its closed form for depths one through eight. The proof above covers all depths. The search that proposed these examples was heuristic. All numerical claims depend only on the displayed definitions and the finite certificates.
+
+[upper.py](upper.py) checks the prefix and mean identities on every ordered pair of nonempty disjoint rank subsets with strictly increasing medians through 12 ranks. It also checks the moment coefficients through degree 99, the shape envelope through 46 leaves and the stated numerical value of the analytic upper bound. These finite checks complement the proof.

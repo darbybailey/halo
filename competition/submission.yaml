@@ -12,7 +12,7 @@ run:
   config: cetris_bio/experiments/orient14/sft.yaml
   gpus: 1
   hardware: B200
-  minutes: null
+  minutes: 3
 result:
   metric: One-sided globally optimal layout rate, comparison inputs
   unit: fraction
@@ -122,7 +122,7 @@ agents:
   model: Version unconfirmed
 - name: Gemini
   model: Version unconfirmed
-notes: The step-288 adapter was fixed before evaluation. The base and adapter use the same grammar. The paired command requires a cached
+notes: A fresh B200 run took 172.025 seconds and reproduced all six output hashes. The step-288 adapter was fixed before evaluation. The base and adapter use the same grammar. The paired command requires a cached
   base and the adapter directory CHECKPOINT. For single-model scoring, unset CHECKPOINT for the base and set CHECKPOINT to the adapter
   for tuned runs. Set SEED to 42, 43 or 44. The recovered PEFT adapter configuration records base revision a9904d24bcc1d289a1950fa9d2b978c47cf903b9.
 limitations: One training seed. Synthetic layouts only. Median ordering solves 372 of 384. Exact CPU comparison counting solves all

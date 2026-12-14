@@ -43,3 +43,7 @@ The primary metric accepts either orientation at a tie. The separate canonical m
 ## Two-sided mathematical check
 
 The [twelve-leaf example](boundary12/README.md) separates a bidirectional mean-and-median rule from exact crossing minimization. It is a separate computational result. Run `python -B cetris_bio/boundary12/verify.py` with a C++ compiler to repeat the enumeration.
+
+## Additional checks
+
+The [timed replay](reproduction/README.md) reproduced every primary prediction. The [ten-leaf study](atlas98/README.md) covers all 98 shapes with 14 models, including 12 additional fits. It is separate from the original six-to-nine-leaf endpoint.

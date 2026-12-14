@@ -1,0 +1,786 @@
+{
+  "files": {
+    "base-mask-42.jsonl": "72fb165a71b215161b9dd53eb68ed00d2ff094a586cad278c168327e4e27b1e3",
+    "base-mask-43.jsonl": "7b55364ef4a4819077aac39235feb690d53dbf4377c98d559425c884e6d67818",
+    "base-mask-44.jsonl": "878cb4395c019917d1417e491efcd2837b32db33bb4721b0e902b8d11716edd8",
+    "orient14-mask-42.jsonl": "945df0d492670dd60cd1673867726c97d722d1b851eb616623cc271b4128d934",
+    "orient14-mask-43.jsonl": "992468538b93774803138490d4c3c6b17cdbf4b4ac5d2a6128dd7830bdae3637",
+    "orient14-mask-44.jsonl": "41a00d2fe8a3b02a528f5f8b7696928229def9f809c38f1198b5b93c2b485a27"
+  },
+  "receipt": {
+    "app_sha256": "533e24428b5183691e00ffbd2081974247fedd62928a6362f87519168deb4bf8",
+    "call_sha256": "8d554b1933b1461bbf6f25566b7854d15dff02047c699876a825935033d3d9c1",
+    "finish": "2026-12-14T01:43:27+00:00",
+    "provider_created": "2026-12-13 20:40:12-05:00",
+    "provider_stopped": "2026-12-13 20:43:38-05:00",
+    "receipt_sha256": "eb67c8bd47a58883fc13c85024afc566adc1c1376d6dcfd6d3d4fed726bba263",
+    "run": "replay288-1214",
+    "start": "2026-12-14T01:40:34+00:00",
+    "submitted": "2026-12-14T01:40:14+00:00",
+    "worker_seconds": 173
+  },
+  "scores": {
+    "adapter": "f8b098ae11625d3c9e28db0452897442ba79c5eb2aa0ec82fc9f9eb8b3703367",
+    "base": 0.08506944444444445,
+    "runs": {
+      "base-42": {
+        "scores": {
+          "comparison": {
+            "baseline_excess": 2677,
+            "canonical": 23,
+            "excess_valid": 2051,
+            "items": 384,
+            "matches_non_tied": 1303,
+            "mean_valid_excess": 5.341145833333333,
+            "optimal": 39,
+            "optimal_rate": 0.1015625,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "comparison-6": {
+            "baseline_excess": 425,
+            "canonical": 7,
+            "excess_valid": 321,
+            "items": 96,
+            "matches_non_tied": 256,
+            "mean_valid_excess": 3.34375,
+            "optimal": 14,
+            "optimal_rate": 0.14583333333333334,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "comparison-7": {
+            "baseline_excess": 609,
+            "canonical": 11,
+            "excess_valid": 374,
+            "items": 96,
+            "matches_non_tied": 331,
+            "mean_valid_excess": 3.8958333333333335,
+            "optimal": 17,
+            "optimal_rate": 0.17708333333333334,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "comparison-8": {
+            "baseline_excess": 751,
+            "canonical": 3,
+            "excess_valid": 624,
+            "items": 96,
+            "matches_non_tied": 342,
+            "mean_valid_excess": 6.5,
+            "optimal": 4,
+            "optimal_rate": 0.041666666666666664,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "comparison-9": {
+            "baseline_excess": 892,
+            "canonical": 2,
+            "excess_valid": 732,
+            "items": 96,
+            "matches_non_tied": 374,
+            "mean_valid_excess": 7.625,
+            "optimal": 4,
+            "optimal_rate": 0.041666666666666664,
+            "total_non_tied": 673,
+            "valid": 96
+          },
+          "rank": {
+            "baseline_excess": 2677,
+            "canonical": 12,
+            "excess_valid": 2542,
+            "items": 384,
+            "matches_non_tied": 1175,
+            "mean_valid_excess": 6.619791666666667,
+            "optimal": 17,
+            "optimal_rate": 0.044270833333333336,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "rank-6": {
+            "baseline_excess": 425,
+            "canonical": 5,
+            "excess_valid": 400,
+            "items": 96,
+            "matches_non_tied": 232,
+            "mean_valid_excess": 4.166666666666667,
+            "optimal": 9,
+            "optimal_rate": 0.09375,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "rank-7": {
+            "baseline_excess": 609,
+            "canonical": 4,
+            "excess_valid": 560,
+            "items": 96,
+            "matches_non_tied": 272,
+            "mean_valid_excess": 5.833333333333333,
+            "optimal": 4,
+            "optimal_rate": 0.041666666666666664,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "rank-8": {
+            "baseline_excess": 751,
+            "canonical": 2,
+            "excess_valid": 689,
+            "items": 96,
+            "matches_non_tied": 323,
+            "mean_valid_excess": 7.177083333333333,
+            "optimal": 2,
+            "optimal_rate": 0.020833333333333332,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "rank-9": {
+            "baseline_excess": 892,
+            "canonical": 1,
+            "excess_valid": 893,
+            "items": 96,
+            "matches_non_tied": 348,
+            "mean_valid_excess": 9.302083333333334,
+            "optimal": 2,
+            "optimal_rate": 0.020833333333333332,
+            "total_non_tied": 673,
+            "valid": 96
+          }
+        },
+        "sha256": "72fb165a71b215161b9dd53eb68ed00d2ff094a586cad278c168327e4e27b1e3"
+      },
+      "base-43": {
+        "scores": {
+          "comparison": {
+            "baseline_excess": 2677,
+            "canonical": 23,
+            "excess_valid": 2291,
+            "items": 384,
+            "matches_non_tied": 1213,
+            "mean_valid_excess": 5.966145833333333,
+            "optimal": 34,
+            "optimal_rate": 0.08854166666666667,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "comparison-6": {
+            "baseline_excess": 425,
+            "canonical": 8,
+            "excess_valid": 319,
+            "items": 96,
+            "matches_non_tied": 256,
+            "mean_valid_excess": 3.3229166666666665,
+            "optimal": 15,
+            "optimal_rate": 0.15625,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "comparison-7": {
+            "baseline_excess": 609,
+            "canonical": 10,
+            "excess_valid": 451,
+            "items": 96,
+            "matches_non_tied": 300,
+            "mean_valid_excess": 4.697916666666667,
+            "optimal": 13,
+            "optimal_rate": 0.13541666666666666,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "comparison-8": {
+            "baseline_excess": 751,
+            "canonical": 4,
+            "excess_valid": 695,
+            "items": 96,
+            "matches_non_tied": 318,
+            "mean_valid_excess": 7.239583333333333,
+            "optimal": 5,
+            "optimal_rate": 0.052083333333333336,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "comparison-9": {
+            "baseline_excess": 892,
+            "canonical": 1,
+            "excess_valid": 826,
+            "items": 96,
+            "matches_non_tied": 339,
+            "mean_valid_excess": 8.604166666666666,
+            "optimal": 1,
+            "optimal_rate": 0.010416666666666666,
+            "total_non_tied": 673,
+            "valid": 96
+          },
+          "rank": {
+            "baseline_excess": 2677,
+            "canonical": 8,
+            "excess_valid": 2613,
+            "items": 384,
+            "matches_non_tied": 1137,
+            "mean_valid_excess": 6.8046875,
+            "optimal": 12,
+            "optimal_rate": 0.03125,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "rank-6": {
+            "baseline_excess": 425,
+            "canonical": 5,
+            "excess_valid": 385,
+            "items": 96,
+            "matches_non_tied": 230,
+            "mean_valid_excess": 4.010416666666667,
+            "optimal": 7,
+            "optimal_rate": 0.07291666666666667,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "rank-7": {
+            "baseline_excess": 609,
+            "canonical": 0,
+            "excess_valid": 616,
+            "items": 96,
+            "matches_non_tied": 253,
+            "mean_valid_excess": 6.416666666666667,
+            "optimal": 0,
+            "optimal_rate": 0.0,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "rank-8": {
+            "baseline_excess": 751,
+            "canonical": 2,
+            "excess_valid": 734,
+            "items": 96,
+            "matches_non_tied": 307,
+            "mean_valid_excess": 7.645833333333333,
+            "optimal": 2,
+            "optimal_rate": 0.020833333333333332,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "rank-9": {
+            "baseline_excess": 892,
+            "canonical": 1,
+            "excess_valid": 878,
+            "items": 96,
+            "matches_non_tied": 347,
+            "mean_valid_excess": 9.145833333333334,
+            "optimal": 3,
+            "optimal_rate": 0.03125,
+            "total_non_tied": 673,
+            "valid": 96
+          }
+        },
+        "sha256": "7b55364ef4a4819077aac39235feb690d53dbf4377c98d559425c884e6d67818"
+      },
+      "base-44": {
+        "scores": {
+          "comparison": {
+            "baseline_excess": 2677,
+            "canonical": 18,
+            "excess_valid": 2219,
+            "items": 384,
+            "matches_non_tied": 1248,
+            "mean_valid_excess": 5.778645833333333,
+            "optimal": 25,
+            "optimal_rate": 0.06510416666666667,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "comparison-6": {
+            "baseline_excess": 425,
+            "canonical": 9,
+            "excess_valid": 323,
+            "items": 96,
+            "matches_non_tied": 265,
+            "mean_valid_excess": 3.3645833333333335,
+            "optimal": 14,
+            "optimal_rate": 0.14583333333333334,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "comparison-7": {
+            "baseline_excess": 609,
+            "canonical": 6,
+            "excess_valid": 496,
+            "items": 96,
+            "matches_non_tied": 286,
+            "mean_valid_excess": 5.166666666666667,
+            "optimal": 8,
+            "optimal_rate": 0.08333333333333333,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "comparison-8": {
+            "baseline_excess": 751,
+            "canonical": 3,
+            "excess_valid": 595,
+            "items": 96,
+            "matches_non_tied": 341,
+            "mean_valid_excess": 6.197916666666667,
+            "optimal": 3,
+            "optimal_rate": 0.03125,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "comparison-9": {
+            "baseline_excess": 892,
+            "canonical": 0,
+            "excess_valid": 805,
+            "items": 96,
+            "matches_non_tied": 356,
+            "mean_valid_excess": 8.385416666666666,
+            "optimal": 0,
+            "optimal_rate": 0.0,
+            "total_non_tied": 673,
+            "valid": 96
+          },
+          "rank": {
+            "baseline_excess": 2677,
+            "canonical": 8,
+            "excess_valid": 2477,
+            "items": 384,
+            "matches_non_tied": 1170,
+            "mean_valid_excess": 6.450520833333333,
+            "optimal": 12,
+            "optimal_rate": 0.03125,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "rank-6": {
+            "baseline_excess": 425,
+            "canonical": 4,
+            "excess_valid": 366,
+            "items": 96,
+            "matches_non_tied": 240,
+            "mean_valid_excess": 3.8125,
+            "optimal": 6,
+            "optimal_rate": 0.0625,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "rank-7": {
+            "baseline_excess": 609,
+            "canonical": 4,
+            "excess_valid": 569,
+            "items": 96,
+            "matches_non_tied": 267,
+            "mean_valid_excess": 5.927083333333333,
+            "optimal": 4,
+            "optimal_rate": 0.041666666666666664,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "rank-8": {
+            "baseline_excess": 751,
+            "canonical": 0,
+            "excess_valid": 733,
+            "items": 96,
+            "matches_non_tied": 297,
+            "mean_valid_excess": 7.635416666666667,
+            "optimal": 0,
+            "optimal_rate": 0.0,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "rank-9": {
+            "baseline_excess": 892,
+            "canonical": 0,
+            "excess_valid": 809,
+            "items": 96,
+            "matches_non_tied": 366,
+            "mean_valid_excess": 8.427083333333334,
+            "optimal": 2,
+            "optimal_rate": 0.020833333333333332,
+            "total_non_tied": 673,
+            "valid": 96
+          }
+        },
+        "sha256": "878cb4395c019917d1417e491efcd2837b32db33bb4721b0e902b8d11716edd8"
+      },
+      "tuned-42": {
+        "scores": {
+          "comparison": {
+            "baseline_excess": 2677,
+            "canonical": 341,
+            "excess_valid": 30,
+            "items": 384,
+            "matches_non_tied": 2179,
+            "mean_valid_excess": 0.078125,
+            "optimal": 356,
+            "optimal_rate": 0.9270833333333334,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "comparison-6": {
+            "baseline_excess": 425,
+            "canonical": 85,
+            "excess_valid": 9,
+            "items": 96,
+            "matches_non_tied": 425,
+            "mean_valid_excess": 0.09375,
+            "optimal": 87,
+            "optimal_rate": 0.90625,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "comparison-7": {
+            "baseline_excess": 609,
+            "canonical": 88,
+            "excess_valid": 7,
+            "items": 96,
+            "matches_non_tied": 494,
+            "mean_valid_excess": 0.07291666666666667,
+            "optimal": 89,
+            "optimal_rate": 0.9270833333333334,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "comparison-8": {
+            "baseline_excess": 751,
+            "canonical": 89,
+            "excess_valid": 3,
+            "items": 96,
+            "matches_non_tied": 596,
+            "mean_valid_excess": 0.03125,
+            "optimal": 93,
+            "optimal_rate": 0.96875,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "comparison-9": {
+            "baseline_excess": 892,
+            "canonical": 79,
+            "excess_valid": 11,
+            "items": 96,
+            "matches_non_tied": 664,
+            "mean_valid_excess": 0.11458333333333333,
+            "optimal": 87,
+            "optimal_rate": 0.90625,
+            "total_non_tied": 673,
+            "valid": 96
+          },
+          "rank": {
+            "baseline_excess": 2677,
+            "canonical": 293,
+            "excess_valid": 105,
+            "items": 384,
+            "matches_non_tied": 2136,
+            "mean_valid_excess": 0.2734375,
+            "optimal": 316,
+            "optimal_rate": 0.8229166666666666,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "rank-6": {
+            "baseline_excess": 425,
+            "canonical": 75,
+            "excess_valid": 20,
+            "items": 96,
+            "matches_non_tied": 416,
+            "mean_valid_excess": 0.20833333333333334,
+            "optimal": 79,
+            "optimal_rate": 0.8229166666666666,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "rank-7": {
+            "baseline_excess": 609,
+            "canonical": 71,
+            "excess_valid": 30,
+            "items": 96,
+            "matches_non_tied": 482,
+            "mean_valid_excess": 0.3125,
+            "optimal": 78,
+            "optimal_rate": 0.8125,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "rank-8": {
+            "baseline_excess": 751,
+            "canonical": 78,
+            "excess_valid": 21,
+            "items": 96,
+            "matches_non_tied": 586,
+            "mean_valid_excess": 0.21875,
+            "optimal": 83,
+            "optimal_rate": 0.8645833333333334,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "rank-9": {
+            "baseline_excess": 892,
+            "canonical": 69,
+            "excess_valid": 34,
+            "items": 96,
+            "matches_non_tied": 652,
+            "mean_valid_excess": 0.3541666666666667,
+            "optimal": 76,
+            "optimal_rate": 0.7916666666666666,
+            "total_non_tied": 673,
+            "valid": 96
+          }
+        },
+        "sha256": "945df0d492670dd60cd1673867726c97d722d1b851eb616623cc271b4128d934"
+      },
+      "tuned-43": {
+        "scores": {
+          "comparison": {
+            "baseline_excess": 2677,
+            "canonical": 344,
+            "excess_valid": 29,
+            "items": 384,
+            "matches_non_tied": 2180,
+            "mean_valid_excess": 0.07552083333333333,
+            "optimal": 357,
+            "optimal_rate": 0.9296875,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "comparison-6": {
+            "baseline_excess": 425,
+            "canonical": 87,
+            "excess_valid": 7,
+            "items": 96,
+            "matches_non_tied": 427,
+            "mean_valid_excess": 0.07291666666666667,
+            "optimal": 89,
+            "optimal_rate": 0.9270833333333334,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "comparison-7": {
+            "baseline_excess": 609,
+            "canonical": 88,
+            "excess_valid": 7,
+            "items": 96,
+            "matches_non_tied": 494,
+            "mean_valid_excess": 0.07291666666666667,
+            "optimal": 89,
+            "optimal_rate": 0.9270833333333334,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "comparison-8": {
+            "baseline_excess": 751,
+            "canonical": 88,
+            "excess_valid": 4,
+            "items": 96,
+            "matches_non_tied": 595,
+            "mean_valid_excess": 0.041666666666666664,
+            "optimal": 92,
+            "optimal_rate": 0.9583333333333334,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "comparison-9": {
+            "baseline_excess": 892,
+            "canonical": 81,
+            "excess_valid": 11,
+            "items": 96,
+            "matches_non_tied": 664,
+            "mean_valid_excess": 0.11458333333333333,
+            "optimal": 87,
+            "optimal_rate": 0.90625,
+            "total_non_tied": 673,
+            "valid": 96
+          },
+          "rank": {
+            "baseline_excess": 2677,
+            "canonical": 290,
+            "excess_valid": 101,
+            "items": 384,
+            "matches_non_tied": 2139,
+            "mean_valid_excess": 0.2630208333333333,
+            "optimal": 320,
+            "optimal_rate": 0.8333333333333334,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "rank-6": {
+            "baseline_excess": 425,
+            "canonical": 78,
+            "excess_valid": 20,
+            "items": 96,
+            "matches_non_tied": 417,
+            "mean_valid_excess": 0.20833333333333334,
+            "optimal": 81,
+            "optimal_rate": 0.84375,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "rank-7": {
+            "baseline_excess": 609,
+            "canonical": 70,
+            "excess_valid": 26,
+            "items": 96,
+            "matches_non_tied": 484,
+            "mean_valid_excess": 0.2708333333333333,
+            "optimal": 80,
+            "optimal_rate": 0.8333333333333334,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "rank-8": {
+            "baseline_excess": 751,
+            "canonical": 74,
+            "excess_valid": 21,
+            "items": 96,
+            "matches_non_tied": 586,
+            "mean_valid_excess": 0.21875,
+            "optimal": 83,
+            "optimal_rate": 0.8645833333333334,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "rank-9": {
+            "baseline_excess": 892,
+            "canonical": 68,
+            "excess_valid": 34,
+            "items": 96,
+            "matches_non_tied": 652,
+            "mean_valid_excess": 0.3541666666666667,
+            "optimal": 76,
+            "optimal_rate": 0.7916666666666666,
+            "total_non_tied": 673,
+            "valid": 96
+          }
+        },
+        "sha256": "992468538b93774803138490d4c3c6b17cdbf4b4ac5d2a6128dd7830bdae3637"
+      },
+      "tuned-44": {
+        "scores": {
+          "comparison": {
+            "baseline_excess": 2677,
+            "canonical": 340,
+            "excess_valid": 32,
+            "items": 384,
+            "matches_non_tied": 2177,
+            "mean_valid_excess": 0.08333333333333333,
+            "optimal": 354,
+            "optimal_rate": 0.921875,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "comparison-6": {
+            "baseline_excess": 425,
+            "canonical": 85,
+            "excess_valid": 9,
+            "items": 96,
+            "matches_non_tied": 425,
+            "mean_valid_excess": 0.09375,
+            "optimal": 87,
+            "optimal_rate": 0.90625,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "comparison-7": {
+            "baseline_excess": 609,
+            "canonical": 89,
+            "excess_valid": 6,
+            "items": 96,
+            "matches_non_tied": 495,
+            "mean_valid_excess": 0.0625,
+            "optimal": 90,
+            "optimal_rate": 0.9375,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "comparison-8": {
+            "baseline_excess": 751,
+            "canonical": 87,
+            "excess_valid": 5,
+            "items": 96,
+            "matches_non_tied": 594,
+            "mean_valid_excess": 0.052083333333333336,
+            "optimal": 91,
+            "optimal_rate": 0.9479166666666666,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "comparison-9": {
+            "baseline_excess": 892,
+            "canonical": 79,
+            "excess_valid": 12,
+            "items": 96,
+            "matches_non_tied": 663,
+            "mean_valid_excess": 0.125,
+            "optimal": 86,
+            "optimal_rate": 0.8958333333333334,
+            "total_non_tied": 673,
+            "valid": 96
+          },
+          "rank": {
+            "baseline_excess": 2677,
+            "canonical": 291,
+            "excess_valid": 97,
+            "items": 384,
+            "matches_non_tied": 2141,
+            "mean_valid_excess": 0.2526041666666667,
+            "optimal": 322,
+            "optimal_rate": 0.8385416666666666,
+            "total_non_tied": 2207,
+            "valid": 384
+          },
+          "rank-6": {
+            "baseline_excess": 425,
+            "canonical": 76,
+            "excess_valid": 20,
+            "items": 96,
+            "matches_non_tied": 416,
+            "mean_valid_excess": 0.20833333333333334,
+            "optimal": 80,
+            "optimal_rate": 0.8333333333333334,
+            "total_non_tied": 434,
+            "valid": 96
+          },
+          "rank-7": {
+            "baseline_excess": 609,
+            "canonical": 69,
+            "excess_valid": 25,
+            "items": 96,
+            "matches_non_tied": 485,
+            "mean_valid_excess": 0.2604166666666667,
+            "optimal": 81,
+            "optimal_rate": 0.84375,
+            "total_non_tied": 501,
+            "valid": 96
+          },
+          "rank-8": {
+            "baseline_excess": 751,
+            "canonical": 74,
+            "excess_valid": 21,
+            "items": 96,
+            "matches_non_tied": 586,
+            "mean_valid_excess": 0.21875,
+            "optimal": 83,
+            "optimal_rate": 0.8645833333333334,
+            "total_non_tied": 599,
+            "valid": 96
+          },
+          "rank-9": {
+            "baseline_excess": 892,
+            "canonical": 72,
+            "excess_valid": 31,
+            "items": 96,
+            "matches_non_tied": 654,
+            "mean_valid_excess": 0.3229166666666667,
+            "optimal": 78,
+            "optimal_rate": 0.8125,
+            "total_non_tied": 673,
+            "valid": 96
+          }
+        },
+        "sha256": "41a00d2fe8a3b02a528f5f8b7696928229def9f809c38f1198b5b93c2b485a27"
+      }
+    },
+    "tree_seed": 814733,
+    "tuned": 0.9262152777777778
+  },
+  "timing": {
+    "adapter_config_sha256": "97e70b0cb578a6c583501d1a03d14c91865a5d978e29c3244d8ad87d9d7eca60",
+    "base_cache_ref": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
+    "config_revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
+    "paired_eval_seconds": 172.02538141800002
+  }
+}

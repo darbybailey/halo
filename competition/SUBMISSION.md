@@ -25,7 +25,7 @@ Mean optimal-layout rate rose from 8.51% to 92.62% on 384 synthetic trees from 2
 
 ## Reproduction
 
-On the Halo 1.3.0 image, cache the base, set CHECKPOINT to the adapter directory and set RUN to a new external working directory.
+A fresh B200 run reproduced all six prediction files byte for byte in 172 seconds. On the Halo 1.3.0 image, cache the base, set CHECKPOINT to the adapter directory and set RUN to a new external working directory.
 
 ```sh
 python -B cetris_bio/paired_eval.py --adapter "$CHECKPOINT" --out "$RUN/paired"

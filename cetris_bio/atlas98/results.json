@@ -1,0 +1,1666 @@
+{
+  "contrasts": {
+    "joint_miss/comparison": {
+      "groups": 35,
+      "interval": [
+        -0.8739076154806495,
+        5.897840968931016
+      ],
+      "points": 2.7777777777777772
+    },
+    "joint_miss/rank": {
+      "groups": 35,
+      "interval": [
+        8.80388585306618,
+        17.53472222222222
+      ],
+      "points": 13.492063492063492
+    },
+    "ordinary/comparison": {
+      "groups": 98,
+      "interval": [
+        -3.4013605442176873,
+        0.5385487528344669
+      ],
+      "points": -1.4172335600907031
+    },
+    "ordinary/rank": {
+      "groups": 98,
+      "interval": [
+        0.5952380952380955,
+        6.15079365079365
+      ],
+      "points": 3.3446712018140596
+    }
+  },
+  "cpu": {
+    "joint_miss/exact": {
+      "excess": 0,
+      "n": 196,
+      "optimal": 196
+    },
+    "joint_miss/mean": {
+      "excess": 228,
+      "n": 196,
+      "optimal": 0
+    },
+    "joint_miss/median": {
+      "excess": 257,
+      "n": 196,
+      "optimal": 0
+    },
+    "joint_miss/mixed": {
+      "excess": 222,
+      "n": 196,
+      "optimal": 0
+    },
+    "ordinary/exact": {
+      "excess": 0,
+      "n": 392,
+      "optimal": 392
+    },
+    "ordinary/mean": {
+      "excess": 20,
+      "n": 392,
+      "optimal": 374
+    },
+    "ordinary/median": {
+      "excess": 71,
+      "n": 392,
+      "optimal": 358
+    },
+    "ordinary/mixed": {
+      "excess": 1,
+      "n": 392,
+      "optimal": 391
+    }
+  },
+  "metrics": {
+    "00-s109/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 136,
+      "excess": 63,
+      "n": 196,
+      "optimal": 146
+    },
+    "00-s109/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 132,
+      "excess": 67,
+      "n": 196,
+      "optimal": 143
+    },
+    "00-s109/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 135,
+      "excess": 65,
+      "n": 196,
+      "optimal": 145
+    },
+    "00-s109/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 310,
+      "excess": 88,
+      "n": 392,
+      "optimal": 336
+    },
+    "00-s109/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 309,
+      "excess": 101,
+      "n": 392,
+      "optimal": 335
+    },
+    "00-s109/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 313,
+      "excess": 96,
+      "n": 392,
+      "optimal": 338
+    },
+    "00-s109/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 72,
+      "excess": 201,
+      "n": 196,
+      "optimal": 88
+    },
+    "00-s109/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 68,
+      "excess": 199,
+      "n": 196,
+      "optimal": 87
+    },
+    "00-s109/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 65,
+      "excess": 202,
+      "n": 196,
+      "optimal": 80
+    },
+    "00-s109/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 229,
+      "excess": 353,
+      "n": 392,
+      "optimal": 250
+    },
+    "00-s109/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 232,
+      "excess": 360,
+      "n": 392,
+      "optimal": 253
+    },
+    "00-s109/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 230,
+      "excess": 351,
+      "n": 392,
+      "optimal": 255
+    },
+    "00-s42/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 135,
+      "excess": 73,
+      "n": 196,
+      "optimal": 145
+    },
+    "00-s42/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 135,
+      "excess": 70,
+      "n": 196,
+      "optimal": 145
+    },
+    "00-s42/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 131,
+      "excess": 76,
+      "n": 196,
+      "optimal": 141
+    },
+    "00-s42/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 312,
+      "excess": 94,
+      "n": 392,
+      "optimal": 339
+    },
+    "00-s42/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 314,
+      "excess": 93,
+      "n": 392,
+      "optimal": 339
+    },
+    "00-s42/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 309,
+      "excess": 96,
+      "n": 392,
+      "optimal": 335
+    },
+    "00-s42/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 82,
+      "excess": 187,
+      "n": 196,
+      "optimal": 99
+    },
+    "00-s42/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 82,
+      "excess": 179,
+      "n": 196,
+      "optimal": 99
+    },
+    "00-s42/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 79,
+      "excess": 161,
+      "n": 196,
+      "optimal": 98
+    },
+    "00-s42/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 245,
+      "excess": 273,
+      "n": 392,
+      "optimal": 279
+    },
+    "00-s42/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 239,
+      "excess": 287,
+      "n": 392,
+      "optimal": 277
+    },
+    "00-s42/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 247,
+      "excess": 264,
+      "n": 392,
+      "optimal": 279
+    },
+    "00-s73/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 134,
+      "excess": 59,
+      "n": 196,
+      "optimal": 149
+    },
+    "00-s73/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 137,
+      "excess": 55,
+      "n": 196,
+      "optimal": 152
+    },
+    "00-s73/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 135,
+      "excess": 60,
+      "n": 196,
+      "optimal": 149
+    },
+    "00-s73/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 309,
+      "excess": 83,
+      "n": 392,
+      "optimal": 341
+    },
+    "00-s73/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 306,
+      "excess": 90,
+      "n": 392,
+      "optimal": 337
+    },
+    "00-s73/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 310,
+      "excess": 82,
+      "n": 392,
+      "optimal": 341
+    },
+    "00-s73/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 81,
+      "excess": 180,
+      "n": 196,
+      "optimal": 96
+    },
+    "00-s73/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 79,
+      "excess": 171,
+      "n": 196,
+      "optimal": 98
+    },
+    "00-s73/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 78,
+      "excess": 182,
+      "n": 196,
+      "optimal": 93
+    },
+    "00-s73/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 245,
+      "excess": 263,
+      "n": 392,
+      "optimal": 270
+    },
+    "00-s73/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 244,
+      "excess": 260,
+      "n": 392,
+      "optimal": 269
+    },
+    "00-s73/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 238,
+      "excess": 264,
+      "n": 392,
+      "optimal": 267
+    },
+    "01-s109/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 129,
+      "excess": 80,
+      "n": 196,
+      "optimal": 145
+    },
+    "01-s109/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 129,
+      "excess": 77,
+      "n": 196,
+      "optimal": 145
+    },
+    "01-s109/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 125,
+      "excess": 82,
+      "n": 196,
+      "optimal": 142
+    },
+    "01-s109/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 309,
+      "excess": 142,
+      "n": 392,
+      "optimal": 342
+    },
+    "01-s109/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 309,
+      "excess": 151,
+      "n": 392,
+      "optimal": 338
+    },
+    "01-s109/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 310,
+      "excess": 145,
+      "n": 392,
+      "optimal": 339
+    },
+    "01-s109/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 70,
+      "excess": 134,
+      "n": 196,
+      "optimal": 103
+    },
+    "01-s109/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 70,
+      "excess": 128,
+      "n": 196,
+      "optimal": 104
+    },
+    "01-s109/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 72,
+      "excess": 132,
+      "n": 196,
+      "optimal": 104
+    },
+    "01-s109/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 261,
+      "excess": 174,
+      "n": 392,
+      "optimal": 303
+    },
+    "01-s109/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 258,
+      "excess": 180,
+      "n": 392,
+      "optimal": 299
+    },
+    "01-s109/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 256,
+      "excess": 193,
+      "n": 392,
+      "optimal": 297
+    },
+    "01-s42/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 137,
+      "excess": 58,
+      "n": 196,
+      "optimal": 157
+    },
+    "01-s42/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 136,
+      "excess": 61,
+      "n": 196,
+      "optimal": 155
+    },
+    "01-s42/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 139,
+      "excess": 57,
+      "n": 196,
+      "optimal": 158
+    },
+    "01-s42/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 297,
+      "excess": 100,
+      "n": 392,
+      "optimal": 339
+    },
+    "01-s42/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 302,
+      "excess": 73,
+      "n": 392,
+      "optimal": 344
+    },
+    "01-s42/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 302,
+      "excess": 82,
+      "n": 392,
+      "optimal": 341
+    },
+    "01-s42/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 73,
+      "excess": 190,
+      "n": 196,
+      "optimal": 94
+    },
+    "01-s42/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 73,
+      "excess": 187,
+      "n": 196,
+      "optimal": 95
+    },
+    "01-s42/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 67,
+      "excess": 187,
+      "n": 196,
+      "optimal": 90
+    },
+    "01-s42/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 227,
+      "excess": 290,
+      "n": 392,
+      "optimal": 275
+    },
+    "01-s42/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 233,
+      "excess": 293,
+      "n": 392,
+      "optimal": 278
+    },
+    "01-s42/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 235,
+      "excess": 270,
+      "n": 392,
+      "optimal": 282
+    },
+    "01-s73/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 134,
+      "excess": 63,
+      "n": 196,
+      "optimal": 148
+    },
+    "01-s73/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 130,
+      "excess": 67,
+      "n": 196,
+      "optimal": 146
+    },
+    "01-s73/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 132,
+      "excess": 63,
+      "n": 196,
+      "optimal": 147
+    },
+    "01-s73/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 307,
+      "excess": 73,
+      "n": 392,
+      "optimal": 345
+    },
+    "01-s73/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 305,
+      "excess": 77,
+      "n": 392,
+      "optimal": 345
+    },
+    "01-s73/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 305,
+      "excess": 79,
+      "n": 392,
+      "optimal": 343
+    },
+    "01-s73/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 74,
+      "excess": 158,
+      "n": 196,
+      "optimal": 100
+    },
+    "01-s73/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 73,
+      "excess": 153,
+      "n": 196,
+      "optimal": 99
+    },
+    "01-s73/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 71,
+      "excess": 154,
+      "n": 196,
+      "optimal": 98
+    },
+    "01-s73/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 267,
+      "excess": 167,
+      "n": 392,
+      "optimal": 314
+    },
+    "01-s73/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 263,
+      "excess": 196,
+      "n": 392,
+      "optimal": 308
+    },
+    "01-s73/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 264,
+      "excess": 183,
+      "n": 392,
+      "optimal": 307
+    },
+    "10-s109/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 134,
+      "excess": 75,
+      "n": 196,
+      "optimal": 144
+    },
+    "10-s109/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 132,
+      "excess": 75,
+      "n": 196,
+      "optimal": 144
+    },
+    "10-s109/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 130,
+      "excess": 77,
+      "n": 196,
+      "optimal": 142
+    },
+    "10-s109/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 300,
+      "excess": 135,
+      "n": 392,
+      "optimal": 325
+    },
+    "10-s109/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 298,
+      "excess": 141,
+      "n": 392,
+      "optimal": 322
+    },
+    "10-s109/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 301,
+      "excess": 130,
+      "n": 392,
+      "optimal": 325
+    },
+    "10-s109/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 80,
+      "excess": 185,
+      "n": 196,
+      "optimal": 103
+    },
+    "10-s109/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 77,
+      "excess": 182,
+      "n": 196,
+      "optimal": 98
+    },
+    "10-s109/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 76,
+      "excess": 181,
+      "n": 196,
+      "optimal": 100
+    },
+    "10-s109/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 249,
+      "excess": 245,
+      "n": 392,
+      "optimal": 287
+    },
+    "10-s109/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 246,
+      "excess": 246,
+      "n": 392,
+      "optimal": 284
+    },
+    "10-s109/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 254,
+      "excess": 233,
+      "n": 392,
+      "optimal": 289
+    },
+    "10-s42/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 151,
+      "excess": 63,
+      "n": 196,
+      "optimal": 159
+    },
+    "10-s42/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 145,
+      "excess": 67,
+      "n": 196,
+      "optimal": 156
+    },
+    "10-s42/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 152,
+      "excess": 60,
+      "n": 196,
+      "optimal": 162
+    },
+    "10-s42/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 300,
+      "excess": 126,
+      "n": 392,
+      "optimal": 332
+    },
+    "10-s42/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 297,
+      "excess": 127,
+      "n": 392,
+      "optimal": 332
+    },
+    "10-s42/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 295,
+      "excess": 128,
+      "n": 392,
+      "optimal": 329
+    },
+    "10-s42/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 99,
+      "excess": 149,
+      "n": 196,
+      "optimal": 119
+    },
+    "10-s42/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 92,
+      "excess": 167,
+      "n": 196,
+      "optimal": 112
+    },
+    "10-s42/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 95,
+      "excess": 154,
+      "n": 196,
+      "optimal": 114
+    },
+    "10-s42/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 242,
+      "excess": 308,
+      "n": 392,
+      "optimal": 272
+    },
+    "10-s42/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 240,
+      "excess": 319,
+      "n": 392,
+      "optimal": 270
+    },
+    "10-s42/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 244,
+      "excess": 314,
+      "n": 392,
+      "optimal": 272
+    },
+    "10-s73/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 131,
+      "excess": 62,
+      "n": 196,
+      "optimal": 152
+    },
+    "10-s73/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 132,
+      "excess": 61,
+      "n": 196,
+      "optimal": 152
+    },
+    "10-s73/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 135,
+      "excess": 62,
+      "n": 196,
+      "optimal": 153
+    },
+    "10-s73/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 300,
+      "excess": 90,
+      "n": 392,
+      "optimal": 343
+    },
+    "10-s73/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 301,
+      "excess": 90,
+      "n": 392,
+      "optimal": 343
+    },
+    "10-s73/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 301,
+      "excess": 93,
+      "n": 392,
+      "optimal": 340
+    },
+    "10-s73/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 77,
+      "excess": 151,
+      "n": 196,
+      "optimal": 101
+    },
+    "10-s73/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 83,
+      "excess": 147,
+      "n": 196,
+      "optimal": 102
+    },
+    "10-s73/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 77,
+      "excess": 156,
+      "n": 196,
+      "optimal": 99
+    },
+    "10-s73/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 256,
+      "excess": 204,
+      "n": 392,
+      "optimal": 299
+    },
+    "10-s73/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 257,
+      "excess": 210,
+      "n": 392,
+      "optimal": 301
+    },
+    "10-s73/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 255,
+      "excess": 216,
+      "n": 392,
+      "optimal": 297
+    },
+    "11-s109/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 143,
+      "excess": 73,
+      "n": 196,
+      "optimal": 156
+    },
+    "11-s109/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 137,
+      "excess": 80,
+      "n": 196,
+      "optimal": 151
+    },
+    "11-s109/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 140,
+      "excess": 80,
+      "n": 196,
+      "optimal": 154
+    },
+    "11-s109/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 288,
+      "excess": 172,
+      "n": 392,
+      "optimal": 324
+    },
+    "11-s109/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 279,
+      "excess": 182,
+      "n": 392,
+      "optimal": 317
+    },
+    "11-s109/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 286,
+      "excess": 174,
+      "n": 392,
+      "optimal": 321
+    },
+    "11-s109/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 92,
+      "excess": 116,
+      "n": 196,
+      "optimal": 128
+    },
+    "11-s109/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 88,
+      "excess": 118,
+      "n": 196,
+      "optimal": 124
+    },
+    "11-s109/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 89,
+      "excess": 127,
+      "n": 196,
+      "optimal": 120
+    },
+    "11-s109/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 238,
+      "excess": 214,
+      "n": 392,
+      "optimal": 290
+    },
+    "11-s109/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 242,
+      "excess": 202,
+      "n": 392,
+      "optimal": 294
+    },
+    "11-s109/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 246,
+      "excess": 193,
+      "n": 392,
+      "optimal": 294
+    },
+    "11-s42/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 136,
+      "excess": 88,
+      "n": 196,
+      "optimal": 150
+    },
+    "11-s42/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 137,
+      "excess": 87,
+      "n": 196,
+      "optimal": 151
+    },
+    "11-s42/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 139,
+      "excess": 86,
+      "n": 196,
+      "optimal": 152
+    },
+    "11-s42/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 290,
+      "excess": 177,
+      "n": 392,
+      "optimal": 316
+    },
+    "11-s42/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 295,
+      "excess": 171,
+      "n": 392,
+      "optimal": 319
+    },
+    "11-s42/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 287,
+      "excess": 170,
+      "n": 392,
+      "optimal": 314
+    },
+    "11-s42/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 82,
+      "excess": 167,
+      "n": 196,
+      "optimal": 105
+    },
+    "11-s42/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 82,
+      "excess": 161,
+      "n": 196,
+      "optimal": 105
+    },
+    "11-s42/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 87,
+      "excess": 159,
+      "n": 196,
+      "optimal": 108
+    },
+    "11-s42/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 225,
+      "excess": 329,
+      "n": 392,
+      "optimal": 259
+    },
+    "11-s42/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 224,
+      "excess": 349,
+      "n": 392,
+      "optimal": 257
+    },
+    "11-s42/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 225,
+      "excess": 341,
+      "n": 392,
+      "optimal": 258
+    },
+    "11-s73/comparison/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 144,
+      "excess": 42,
+      "n": 196,
+      "optimal": 160
+    },
+    "11-s73/comparison/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 143,
+      "excess": 42,
+      "n": 196,
+      "optimal": 160
+    },
+    "11-s73/comparison/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 144,
+      "excess": 44,
+      "n": 196,
+      "optimal": 158
+    },
+    "11-s73/comparison/ordinary/fit-mask-42.jsonl": {
+      "canonical": 295,
+      "excess": 79,
+      "n": 392,
+      "optimal": 345
+    },
+    "11-s73/comparison/ordinary/fit-mask-43.jsonl": {
+      "canonical": 295,
+      "excess": 79,
+      "n": 392,
+      "optimal": 344
+    },
+    "11-s73/comparison/ordinary/fit-mask-44.jsonl": {
+      "canonical": 298,
+      "excess": 79,
+      "n": 392,
+      "optimal": 345
+    },
+    "11-s73/rank/joint_miss/fit-mask-42.jsonl": {
+      "canonical": 100,
+      "excess": 108,
+      "n": 196,
+      "optimal": 129
+    },
+    "11-s73/rank/joint_miss/fit-mask-43.jsonl": {
+      "canonical": 98,
+      "excess": 102,
+      "n": 196,
+      "optimal": 133
+    },
+    "11-s73/rank/joint_miss/fit-mask-44.jsonl": {
+      "canonical": 95,
+      "excess": 115,
+      "n": 196,
+      "optimal": 124
+    },
+    "11-s73/rank/ordinary/fit-mask-42.jsonl": {
+      "canonical": 253,
+      "excess": 227,
+      "n": 392,
+      "optimal": 290
+    },
+    "11-s73/rank/ordinary/fit-mask-43.jsonl": {
+      "canonical": 250,
+      "excess": 235,
+      "n": 392,
+      "optimal": 286
+    },
+    "11-s73/rank/ordinary/fit-mask-44.jsonl": {
+      "canonical": 256,
+      "excess": 224,
+      "n": 392,
+      "optimal": 289
+    },
+    "base/comparison/joint_miss/base-mask-42.jsonl": {
+      "canonical": 0,
+      "excess": 1330,
+      "n": 196,
+      "optimal": 1
+    },
+    "base/comparison/joint_miss/base-mask-43.jsonl": {
+      "canonical": 0,
+      "excess": 1404,
+      "n": 196,
+      "optimal": 2
+    },
+    "base/comparison/joint_miss/base-mask-44.jsonl": {
+      "canonical": 1,
+      "excess": 1328,
+      "n": 196,
+      "optimal": 4
+    },
+    "base/comparison/ordinary/base-mask-42.jsonl": {
+      "canonical": 5,
+      "excess": 4033,
+      "n": 392,
+      "optimal": 12
+    },
+    "base/comparison/ordinary/base-mask-43.jsonl": {
+      "canonical": 6,
+      "excess": 4070,
+      "n": 392,
+      "optimal": 8
+    },
+    "base/comparison/ordinary/base-mask-44.jsonl": {
+      "canonical": 4,
+      "excess": 3988,
+      "n": 392,
+      "optimal": 7
+    },
+    "base/rank/joint_miss/base-mask-42.jsonl": {
+      "canonical": 1,
+      "excess": 1517,
+      "n": 196,
+      "optimal": 1
+    },
+    "base/rank/joint_miss/base-mask-43.jsonl": {
+      "canonical": 0,
+      "excess": 1455,
+      "n": 196,
+      "optimal": 1
+    },
+    "base/rank/joint_miss/base-mask-44.jsonl": {
+      "canonical": 0,
+      "excess": 1498,
+      "n": 196,
+      "optimal": 0
+    },
+    "base/rank/ordinary/base-mask-42.jsonl": {
+      "canonical": 2,
+      "excess": 4465,
+      "n": 392,
+      "optimal": 3
+    },
+    "base/rank/ordinary/base-mask-43.jsonl": {
+      "canonical": 0,
+      "excess": 4515,
+      "n": 392,
+      "optimal": 1
+    },
+    "base/rank/ordinary/base-mask-44.jsonl": {
+      "canonical": 1,
+      "excess": 4404,
+      "n": 392,
+      "optimal": 3
+    },
+    "orient14/comparison/joint_miss/orient14-mask-42.jsonl": {
+      "canonical": 137,
+      "excess": 63,
+      "n": 196,
+      "optimal": 147
+    },
+    "orient14/comparison/joint_miss/orient14-mask-43.jsonl": {
+      "canonical": 137,
+      "excess": 64,
+      "n": 196,
+      "optimal": 148
+    },
+    "orient14/comparison/joint_miss/orient14-mask-44.jsonl": {
+      "canonical": 137,
+      "excess": 60,
+      "n": 196,
+      "optimal": 146
+    },
+    "orient14/comparison/ordinary/orient14-mask-42.jsonl": {
+      "canonical": 307,
+      "excess": 91,
+      "n": 392,
+      "optimal": 335
+    },
+    "orient14/comparison/ordinary/orient14-mask-43.jsonl": {
+      "canonical": 309,
+      "excess": 89,
+      "n": 392,
+      "optimal": 335
+    },
+    "orient14/comparison/ordinary/orient14-mask-44.jsonl": {
+      "canonical": 306,
+      "excess": 88,
+      "n": 392,
+      "optimal": 335
+    },
+    "orient14/rank/joint_miss/orient14-mask-42.jsonl": {
+      "canonical": 65,
+      "excess": 199,
+      "n": 196,
+      "optimal": 84
+    },
+    "orient14/rank/joint_miss/orient14-mask-43.jsonl": {
+      "canonical": 65,
+      "excess": 183,
+      "n": 196,
+      "optimal": 86
+    },
+    "orient14/rank/joint_miss/orient14-mask-44.jsonl": {
+      "canonical": 68,
+      "excess": 181,
+      "n": 196,
+      "optimal": 85
+    },
+    "orient14/rank/ordinary/orient14-mask-42.jsonl": {
+      "canonical": 258,
+      "excess": 207,
+      "n": 392,
+      "optimal": 298
+    },
+    "orient14/rank/ordinary/orient14-mask-43.jsonl": {
+      "canonical": 257,
+      "excess": 216,
+      "n": 392,
+      "optimal": 296
+    },
+    "orient14/rank/ordinary/orient14-mask-44.jsonl": {
+      "canonical": 256,
+      "excess": 223,
+      "n": 392,
+      "optimal": 293
+    }
+  },
+  "summary": {
+    "joint_miss/comparison/00": {
+      "by_fit": {
+        "00-s109": {
+          "canonical": 403,
+          "excess": 195,
+          "n": 588,
+          "optimal": 434
+        },
+        "00-s42": {
+          "canonical": 401,
+          "excess": 219,
+          "n": 588,
+          "optimal": 431
+        },
+        "00-s73": {
+          "canonical": 406,
+          "excess": 174,
+          "n": 588,
+          "optimal": 450
+        }
+      },
+      "total": {
+        "canonical": 1210,
+        "excess": 588,
+        "n": 1764,
+        "optimal": 1315
+      }
+    },
+    "joint_miss/comparison/01": {
+      "by_fit": {
+        "01-s109": {
+          "canonical": 383,
+          "excess": 239,
+          "n": 588,
+          "optimal": 432
+        },
+        "01-s42": {
+          "canonical": 412,
+          "excess": 176,
+          "n": 588,
+          "optimal": 470
+        },
+        "01-s73": {
+          "canonical": 396,
+          "excess": 193,
+          "n": 588,
+          "optimal": 441
+        }
+      },
+      "total": {
+        "canonical": 1191,
+        "excess": 608,
+        "n": 1764,
+        "optimal": 1343
+      }
+    },
+    "joint_miss/comparison/10": {
+      "by_fit": {
+        "10-s109": {
+          "canonical": 396,
+          "excess": 227,
+          "n": 588,
+          "optimal": 430
+        },
+        "10-s42": {
+          "canonical": 448,
+          "excess": 190,
+          "n": 588,
+          "optimal": 477
+        },
+        "10-s73": {
+          "canonical": 398,
+          "excess": 185,
+          "n": 588,
+          "optimal": 457
+        }
+      },
+      "total": {
+        "canonical": 1242,
+        "excess": 602,
+        "n": 1764,
+        "optimal": 1364
+      }
+    },
+    "joint_miss/comparison/11": {
+      "by_fit": {
+        "11-s109": {
+          "canonical": 420,
+          "excess": 233,
+          "n": 588,
+          "optimal": 461
+        },
+        "11-s42": {
+          "canonical": 412,
+          "excess": 261,
+          "n": 588,
+          "optimal": 453
+        },
+        "11-s73": {
+          "canonical": 431,
+          "excess": 128,
+          "n": 588,
+          "optimal": 478
+        }
+      },
+      "total": {
+        "canonical": 1263,
+        "excess": 622,
+        "n": 1764,
+        "optimal": 1392
+      }
+    },
+    "joint_miss/comparison/base": {
+      "by_fit": {
+        "base": {
+          "canonical": 1,
+          "excess": 4062,
+          "n": 588,
+          "optimal": 7
+        }
+      },
+      "total": {
+        "canonical": 1,
+        "excess": 4062,
+        "n": 588,
+        "optimal": 7
+      }
+    },
+    "joint_miss/comparison/orient14": {
+      "by_fit": {
+        "orient14": {
+          "canonical": 411,
+          "excess": 187,
+          "n": 588,
+          "optimal": 441
+        }
+      },
+      "total": {
+        "canonical": 411,
+        "excess": 187,
+        "n": 588,
+        "optimal": 441
+      }
+    },
+    "joint_miss/rank/00": {
+      "by_fit": {
+        "00-s109": {
+          "canonical": 205,
+          "excess": 602,
+          "n": 588,
+          "optimal": 255
+        },
+        "00-s42": {
+          "canonical": 243,
+          "excess": 527,
+          "n": 588,
+          "optimal": 296
+        },
+        "00-s73": {
+          "canonical": 238,
+          "excess": 533,
+          "n": 588,
+          "optimal": 287
+        }
+      },
+      "total": {
+        "canonical": 686,
+        "excess": 1662,
+        "n": 1764,
+        "optimal": 838
+      }
+    },
+    "joint_miss/rank/01": {
+      "by_fit": {
+        "01-s109": {
+          "canonical": 212,
+          "excess": 394,
+          "n": 588,
+          "optimal": 311
+        },
+        "01-s42": {
+          "canonical": 213,
+          "excess": 564,
+          "n": 588,
+          "optimal": 279
+        },
+        "01-s73": {
+          "canonical": 218,
+          "excess": 465,
+          "n": 588,
+          "optimal": 297
+        }
+      },
+      "total": {
+        "canonical": 643,
+        "excess": 1423,
+        "n": 1764,
+        "optimal": 887
+      }
+    },
+    "joint_miss/rank/10": {
+      "by_fit": {
+        "10-s109": {
+          "canonical": 233,
+          "excess": 548,
+          "n": 588,
+          "optimal": 301
+        },
+        "10-s42": {
+          "canonical": 286,
+          "excess": 470,
+          "n": 588,
+          "optimal": 345
+        },
+        "10-s73": {
+          "canonical": 237,
+          "excess": 454,
+          "n": 588,
+          "optimal": 302
+        }
+      },
+      "total": {
+        "canonical": 756,
+        "excess": 1472,
+        "n": 1764,
+        "optimal": 948
+      }
+    },
+    "joint_miss/rank/11": {
+      "by_fit": {
+        "11-s109": {
+          "canonical": 269,
+          "excess": 361,
+          "n": 588,
+          "optimal": 372
+        },
+        "11-s42": {
+          "canonical": 251,
+          "excess": 487,
+          "n": 588,
+          "optimal": 318
+        },
+        "11-s73": {
+          "canonical": 293,
+          "excess": 325,
+          "n": 588,
+          "optimal": 386
+        }
+      },
+      "total": {
+        "canonical": 813,
+        "excess": 1173,
+        "n": 1764,
+        "optimal": 1076
+      }
+    },
+    "joint_miss/rank/base": {
+      "by_fit": {
+        "base": {
+          "canonical": 1,
+          "excess": 4470,
+          "n": 588,
+          "optimal": 2
+        }
+      },
+      "total": {
+        "canonical": 1,
+        "excess": 4470,
+        "n": 588,
+        "optimal": 2
+      }
+    },
+    "joint_miss/rank/orient14": {
+      "by_fit": {
+        "orient14": {
+          "canonical": 198,
+          "excess": 563,
+          "n": 588,
+          "optimal": 255
+        }
+      },
+      "total": {
+        "canonical": 198,
+        "excess": 563,
+        "n": 588,
+        "optimal": 255
+      }
+    },
+    "ordinary/comparison/00": {
+      "by_fit": {
+        "00-s109": {
+          "canonical": 932,
+          "excess": 285,
+          "n": 1176,
+          "optimal": 1009
+        },
+        "00-s42": {
+          "canonical": 935,
+          "excess": 283,
+          "n": 1176,
+          "optimal": 1013
+        },
+        "00-s73": {
+          "canonical": 925,
+          "excess": 255,
+          "n": 1176,
+          "optimal": 1019
+        }
+      },
+      "total": {
+        "canonical": 2792,
+        "excess": 823,
+        "n": 3528,
+        "optimal": 3041
+      }
+    },
+    "ordinary/comparison/01": {
+      "by_fit": {
+        "01-s109": {
+          "canonical": 928,
+          "excess": 438,
+          "n": 1176,
+          "optimal": 1019
+        },
+        "01-s42": {
+          "canonical": 901,
+          "excess": 255,
+          "n": 1176,
+          "optimal": 1024
+        },
+        "01-s73": {
+          "canonical": 917,
+          "excess": 229,
+          "n": 1176,
+          "optimal": 1033
+        }
+      },
+      "total": {
+        "canonical": 2746,
+        "excess": 922,
+        "n": 3528,
+        "optimal": 3076
+      }
+    },
+    "ordinary/comparison/10": {
+      "by_fit": {
+        "10-s109": {
+          "canonical": 899,
+          "excess": 406,
+          "n": 1176,
+          "optimal": 972
+        },
+        "10-s42": {
+          "canonical": 892,
+          "excess": 381,
+          "n": 1176,
+          "optimal": 993
+        },
+        "10-s73": {
+          "canonical": 902,
+          "excess": 273,
+          "n": 1176,
+          "optimal": 1026
+        }
+      },
+      "total": {
+        "canonical": 2693,
+        "excess": 1060,
+        "n": 3528,
+        "optimal": 2991
+      }
+    },
+    "ordinary/comparison/11": {
+      "by_fit": {
+        "11-s109": {
+          "canonical": 853,
+          "excess": 528,
+          "n": 1176,
+          "optimal": 962
+        },
+        "11-s42": {
+          "canonical": 872,
+          "excess": 518,
+          "n": 1176,
+          "optimal": 949
+        },
+        "11-s73": {
+          "canonical": 888,
+          "excess": 237,
+          "n": 1176,
+          "optimal": 1034
+        }
+      },
+      "total": {
+        "canonical": 2613,
+        "excess": 1283,
+        "n": 3528,
+        "optimal": 2945
+      }
+    },
+    "ordinary/comparison/base": {
+      "by_fit": {
+        "base": {
+          "canonical": 15,
+          "excess": 12091,
+          "n": 1176,
+          "optimal": 27
+        }
+      },
+      "total": {
+        "canonical": 15,
+        "excess": 12091,
+        "n": 1176,
+        "optimal": 27
+      }
+    },
+    "ordinary/comparison/orient14": {
+      "by_fit": {
+        "orient14": {
+          "canonical": 922,
+          "excess": 268,
+          "n": 1176,
+          "optimal": 1005
+        }
+      },
+      "total": {
+        "canonical": 922,
+        "excess": 268,
+        "n": 1176,
+        "optimal": 1005
+      }
+    },
+    "ordinary/rank/00": {
+      "by_fit": {
+        "00-s109": {
+          "canonical": 691,
+          "excess": 1064,
+          "n": 1176,
+          "optimal": 758
+        },
+        "00-s42": {
+          "canonical": 731,
+          "excess": 824,
+          "n": 1176,
+          "optimal": 835
+        },
+        "00-s73": {
+          "canonical": 727,
+          "excess": 787,
+          "n": 1176,
+          "optimal": 806
+        }
+      },
+      "total": {
+        "canonical": 2149,
+        "excess": 2675,
+        "n": 3528,
+        "optimal": 2399
+      }
+    },
+    "ordinary/rank/01": {
+      "by_fit": {
+        "01-s109": {
+          "canonical": 775,
+          "excess": 547,
+          "n": 1176,
+          "optimal": 899
+        },
+        "01-s42": {
+          "canonical": 695,
+          "excess": 853,
+          "n": 1176,
+          "optimal": 835
+        },
+        "01-s73": {
+          "canonical": 794,
+          "excess": 546,
+          "n": 1176,
+          "optimal": 929
+        }
+      },
+      "total": {
+        "canonical": 2264,
+        "excess": 1946,
+        "n": 3528,
+        "optimal": 2663
+      }
+    },
+    "ordinary/rank/10": {
+      "by_fit": {
+        "10-s109": {
+          "canonical": 749,
+          "excess": 724,
+          "n": 1176,
+          "optimal": 860
+        },
+        "10-s42": {
+          "canonical": 726,
+          "excess": 941,
+          "n": 1176,
+          "optimal": 814
+        },
+        "10-s73": {
+          "canonical": 768,
+          "excess": 630,
+          "n": 1176,
+          "optimal": 897
+        }
+      },
+      "total": {
+        "canonical": 2243,
+        "excess": 2295,
+        "n": 3528,
+        "optimal": 2571
+      }
+    },
+    "ordinary/rank/11": {
+      "by_fit": {
+        "11-s109": {
+          "canonical": 726,
+          "excess": 609,
+          "n": 1176,
+          "optimal": 878
+        },
+        "11-s42": {
+          "canonical": 674,
+          "excess": 1019,
+          "n": 1176,
+          "optimal": 774
+        },
+        "11-s73": {
+          "canonical": 759,
+          "excess": 686,
+          "n": 1176,
+          "optimal": 865
+        }
+      },
+      "total": {
+        "canonical": 2159,
+        "excess": 2314,
+        "n": 3528,
+        "optimal": 2517
+      }
+    },
+    "ordinary/rank/base": {
+      "by_fit": {
+        "base": {
+          "canonical": 3,
+          "excess": 13384,
+          "n": 1176,
+          "optimal": 7
+        }
+      },
+      "total": {
+        "canonical": 3,
+        "excess": 13384,
+        "n": 1176,
+        "optimal": 7
+      }
+    },
+    "ordinary/rank/orient14": {
+      "by_fit": {
+        "orient14": {
+          "canonical": 771,
+          "excess": 646,
+          "n": 1176,
+          "optimal": 887
+        }
+      },
+      "total": {
+        "canonical": 771,
+        "excess": 646,
+        "n": 1176,
+        "optimal": 887
+      }
+    }
+  }
+}

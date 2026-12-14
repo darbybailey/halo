@@ -5,37 +5,27 @@ Team lead: @darbybailey<br>
 Model: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16<br>
 Public branch: submit/ft-nemotron
 
-## Method
+[Interactive writeup](https://huggingface.co/spaces/darbybailey/cetris-bio-report) · [Adapter](https://huggingface.co/darbybailey/cetris-bio-nemotron) · [Training and evaluation data](https://huggingface.co/datasets/darbybailey/cetris-bio-trees)
 
-A completion-only Halo LoRA learned to keep or exchange child blocks against a fixed leaf order. Every comparison belongs to the lowest common ancestor of its two leaves. Both arms saw the unaggregated pair signs and the same K/F output constraint. We verified the resulting layout by exhaustive enumeration and accepted either choice at ties.
+## Method and result
 
-## Results
+We used completion-only Halo LoRA to train Nemotron to choose whether to keep or flip the two child blocks at each branch of a synthetic tree. The opposing tree has a fixed leaf order. Each pair of leaves belongs to one decision at its lowest common ancestor. Both models received the same individual comparison signs and the same K/F output constraint. We enumerated legal orders and credited every global optimum, including ties.
 
-Mean optimal-layout rate rose from 8.51% to 92.62% on 384 synthetic trees from 20 held-out shapes. One B200, BF16, batch 16, temperature 0.2, top-p 1, no top-k, thinking off, one training seed (42). Seeds below are repeated decodes on the same trees.
-
-| Measure | Base 42 / 43 / 44 | Adapter 42 / 43 / 44 |
-|---|---|---|
-| Comparison signs, out of 384 | 39 / 34 / 25 | 356 / 357 / 354 |
-| Child ranks, out of 384 | 17 / 12 / 12 | 316 / 320 / 322 |
-| Selected signs, out of 96 | 3 / 1 / 3 | 85 / 84 / 82 |
-| Selected ranks, out of 96 | 3 / 3 / 2 | 73 / 71 / 72 |
-| General checks, out of 128 | 83 / 82 / 83 | 90 / 88 / 87 |
-| Hybrid certificates, out of 64 | 5 / 9 / 6 | 64 / 64 / 64 |
-| Free signs and ranks, seed 42 only, out of 384 | 27 and 11 | 354 and 317 |
+On 384 trees from 20 held-out shapes, optimal layouts rose from **8.51% to 92.62%**. We trained once with seed 42. Decoding seeds 42, 43 and 44 used the same trees on one B200 in BF16, batch size 16, temperature 0.2, top-p 1, top-k and thinking disabled. The [audit](../cetris_bio/reports/recheck.json) separates sign inputs, rank inputs, stress cases, free responses and general controls.
 
 ## Reproduction
 
-A fresh B200 run reproduced all six prediction files byte for byte in 172 seconds. On the Halo 1.3.0 image, cache the base, set CHECKPOINT to the adapter directory and set RUN to a new external working directory.
+Use the Halo 1.3.0 Blackwell image with the specified BF16 base revision cached. Set CHECKPOINT to the downloaded adapter directory and RUN to a fresh directory outside the checkout. The paired command reproduced all six prediction files byte for byte in 172 seconds with weights cached.
 
 ```sh
 python -B cetris_bio/paired_eval.py --adapter "$CHECKPOINT" --out "$RUN/paired"
 ```
 
-The [follow-up tests](../cetris_bio/extension/README.md) include a separate three-model vote, which reached 1,142 of 1,152 sign trials on 384 new labelings. The [two-sided study](../cetris_bio/boundary12/README.md) identifies a first failure at twelve leaves for one specific heuristic and [bounds its worst-case error](../cetris_bio/weighted/README.md).
+## Limits and attribution
 
-## Scope and attribution
+Median ordering solved 372 of 384 cases and exact counting solved all 384. The model improved over its base. For exact fixed-order optimization, direct counting is cheaper and more reliable. These synthetic tests do not establish biological validity. The [two-sided analysis](../cetris_bio/boundary12/README.md) concerns a separate heuristic.
 
-Median ordering reached 372 of 384 and exact signed counting reached 384. The selected cases are median failures. Hybrid certification includes deterministic search and formatting. These synthetic tests do not evaluate biological inference. Built with [Halo](https://github.com/whitecircle/halo), [Nemotron](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16), [Transformers](https://github.com/huggingface/transformers) and [PEFT](https://github.com/huggingface/peft).
+Built with [Halo](https://github.com/whitecircle/halo), [Nemotron](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16), [Transformers](https://github.com/huggingface/transformers) and [PEFT](https://github.com/huggingface/peft).
 
 ## Acknowledgment
 

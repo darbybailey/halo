@@ -1,0 +1,1318 @@
+{
+  "by_seed": {
+    "00-s109/comparison": [
+      {
+        "canonical": 363,
+        "excess": 14,
+        "n": 384,
+        "optimal": 373
+      },
+      {
+        "canonical": 362,
+        "excess": 16,
+        "n": 384,
+        "optimal": 371
+      },
+      {
+        "canonical": 363,
+        "excess": 16,
+        "n": 384,
+        "optimal": 371
+      }
+    ],
+    "00-s109/rank": [
+      {
+        "canonical": 304,
+        "excess": 146,
+        "n": 384,
+        "optimal": 314
+      },
+      {
+        "canonical": 298,
+        "excess": 143,
+        "n": 384,
+        "optimal": 315
+      },
+      {
+        "canonical": 302,
+        "excess": 145,
+        "n": 384,
+        "optimal": 318
+      }
+    ],
+    "00-s42/comparison": [
+      {
+        "canonical": 362,
+        "excess": 20,
+        "n": 384,
+        "optimal": 368
+      },
+      {
+        "canonical": 358,
+        "excess": 22,
+        "n": 384,
+        "optimal": 365
+      },
+      {
+        "canonical": 360,
+        "excess": 22,
+        "n": 384,
+        "optimal": 366
+      }
+    ],
+    "00-s42/rank": [
+      {
+        "canonical": 301,
+        "excess": 135,
+        "n": 384,
+        "optimal": 317
+      },
+      {
+        "canonical": 296,
+        "excess": 136,
+        "n": 384,
+        "optimal": 312
+      },
+      {
+        "canonical": 299,
+        "excess": 121,
+        "n": 384,
+        "optimal": 318
+      }
+    ],
+    "00-s73/comparison": [
+      {
+        "canonical": 362,
+        "excess": 12,
+        "n": 384,
+        "optimal": 374
+      },
+      {
+        "canonical": 361,
+        "excess": 12,
+        "n": 384,
+        "optimal": 374
+      },
+      {
+        "canonical": 362,
+        "excess": 11,
+        "n": 384,
+        "optimal": 375
+      }
+    ],
+    "00-s73/rank": [
+      {
+        "canonical": 299,
+        "excess": 114,
+        "n": 384,
+        "optimal": 316
+      },
+      {
+        "canonical": 298,
+        "excess": 118,
+        "n": 384,
+        "optimal": 316
+      },
+      {
+        "canonical": 295,
+        "excess": 120,
+        "n": 384,
+        "optimal": 314
+      }
+    ],
+    "00-vote/comparison": [
+      {
+        "canonical": 365,
+        "excess": 13,
+        "n": 384,
+        "optimal": 373
+      },
+      {
+        "canonical": 362,
+        "excess": 16,
+        "n": 384,
+        "optimal": 370
+      },
+      {
+        "canonical": 362,
+        "excess": 17,
+        "n": 384,
+        "optimal": 370
+      }
+    ],
+    "00-vote/rank": [
+      {
+        "canonical": 312,
+        "excess": 103,
+        "n": 384,
+        "optimal": 323
+      },
+      {
+        "canonical": 310,
+        "excess": 101,
+        "n": 384,
+        "optimal": 324
+      },
+      {
+        "canonical": 312,
+        "excess": 104,
+        "n": 384,
+        "optimal": 325
+      }
+    ],
+    "01-s109/comparison": [
+      {
+        "canonical": 367,
+        "excess": 12,
+        "n": 384,
+        "optimal": 374
+      },
+      {
+        "canonical": 367,
+        "excess": 10,
+        "n": 384,
+        "optimal": 376
+      },
+      {
+        "canonical": 368,
+        "excess": 11,
+        "n": 384,
+        "optimal": 375
+      }
+    ],
+    "01-s109/rank": [
+      {
+        "canonical": 304,
+        "excess": 97,
+        "n": 384,
+        "optimal": 330
+      },
+      {
+        "canonical": 308,
+        "excess": 85,
+        "n": 384,
+        "optimal": 335
+      },
+      {
+        "canonical": 307,
+        "excess": 81,
+        "n": 384,
+        "optimal": 336
+      }
+    ],
+    "01-s42/comparison": [
+      {
+        "canonical": 365,
+        "excess": 9,
+        "n": 384,
+        "optimal": 377
+      },
+      {
+        "canonical": 364,
+        "excess": 10,
+        "n": 384,
+        "optimal": 376
+      },
+      {
+        "canonical": 365,
+        "excess": 10,
+        "n": 384,
+        "optimal": 376
+      }
+    ],
+    "01-s42/rank": [
+      {
+        "canonical": 298,
+        "excess": 113,
+        "n": 384,
+        "optimal": 324
+      },
+      {
+        "canonical": 303,
+        "excess": 105,
+        "n": 384,
+        "optimal": 326
+      },
+      {
+        "canonical": 302,
+        "excess": 106,
+        "n": 384,
+        "optimal": 325
+      }
+    ],
+    "01-s73/comparison": [
+      {
+        "canonical": 362,
+        "excess": 11,
+        "n": 384,
+        "optimal": 376
+      },
+      {
+        "canonical": 363,
+        "excess": 12,
+        "n": 384,
+        "optimal": 375
+      },
+      {
+        "canonical": 362,
+        "excess": 12,
+        "n": 384,
+        "optimal": 375
+      }
+    ],
+    "01-s73/rank": [
+      {
+        "canonical": 310,
+        "excess": 80,
+        "n": 384,
+        "optimal": 340
+      },
+      {
+        "canonical": 305,
+        "excess": 93,
+        "n": 384,
+        "optimal": 334
+      },
+      {
+        "canonical": 307,
+        "excess": 78,
+        "n": 384,
+        "optimal": 340
+      }
+    ],
+    "01-vote/comparison": [
+      {
+        "canonical": 375,
+        "excess": 4,
+        "n": 384,
+        "optimal": 381
+      },
+      {
+        "canonical": 373,
+        "excess": 4,
+        "n": 384,
+        "optimal": 381
+      },
+      {
+        "canonical": 374,
+        "excess": 5,
+        "n": 384,
+        "optimal": 380
+      }
+    ],
+    "01-vote/rank": [
+      {
+        "canonical": 316,
+        "excess": 78,
+        "n": 384,
+        "optimal": 340
+      },
+      {
+        "canonical": 319,
+        "excess": 70,
+        "n": 384,
+        "optimal": 343
+      },
+      {
+        "canonical": 316,
+        "excess": 71,
+        "n": 384,
+        "optimal": 340
+      }
+    ],
+    "base/comparison": [
+      {
+        "canonical": 20,
+        "excess": 2225,
+        "n": 384,
+        "optimal": 34
+      },
+      {
+        "canonical": 22,
+        "excess": 2070,
+        "n": 384,
+        "optimal": 34
+      },
+      {
+        "canonical": 17,
+        "excess": 2200,
+        "n": 384,
+        "optimal": 31
+      }
+    ],
+    "base/rank": [
+      {
+        "canonical": 6,
+        "excess": 2634,
+        "n": 384,
+        "optimal": 11
+      },
+      {
+        "canonical": 10,
+        "excess": 2727,
+        "n": 384,
+        "optimal": 12
+      },
+      {
+        "canonical": 9,
+        "excess": 2800,
+        "n": 384,
+        "optimal": 12
+      }
+    ],
+    "orient14/comparison": [
+      {
+        "canonical": 349,
+        "excess": 31,
+        "n": 384,
+        "optimal": 360
+      },
+      {
+        "canonical": 353,
+        "excess": 28,
+        "n": 384,
+        "optimal": 362
+      },
+      {
+        "canonical": 354,
+        "excess": 28,
+        "n": 384,
+        "optimal": 363
+      }
+    ],
+    "orient14/rank": [
+      {
+        "canonical": 308,
+        "excess": 99,
+        "n": 384,
+        "optimal": 332
+      },
+      {
+        "canonical": 310,
+        "excess": 100,
+        "n": 384,
+        "optimal": 332
+      },
+      {
+        "canonical": 307,
+        "excess": 103,
+        "n": 384,
+        "optimal": 331
+      }
+    ]
+  },
+  "cpu": {
+    "exact": {
+      "6": {
+        "canonical": 96,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "7": {
+        "canonical": 96,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "8": {
+        "canonical": 96,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "9": {
+        "canonical": 96,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "all": {
+        "canonical": 384,
+        "excess": 0,
+        "n": 384,
+        "optimal": 384
+      }
+    },
+    "mean": {
+      "6": {
+        "canonical": 80,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "7": {
+        "canonical": 86,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "8": {
+        "canonical": 69,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "9": {
+        "canonical": 70,
+        "excess": 3,
+        "n": 96,
+        "optimal": 94
+      },
+      "all": {
+        "canonical": 305,
+        "excess": 3,
+        "n": 384,
+        "optimal": 382
+      }
+    },
+    "median": {
+      "6": {
+        "canonical": 80,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "7": {
+        "canonical": 86,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "8": {
+        "canonical": 71,
+        "excess": 4,
+        "n": 96,
+        "optimal": 93
+      },
+      "9": {
+        "canonical": 70,
+        "excess": 7,
+        "n": 96,
+        "optimal": 93
+      },
+      "all": {
+        "canonical": 307,
+        "excess": 11,
+        "n": 384,
+        "optimal": 378
+      }
+    },
+    "mixed": {
+      "6": {
+        "canonical": 80,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "7": {
+        "canonical": 86,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "8": {
+        "canonical": 73,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "9": {
+        "canonical": 74,
+        "excess": 0,
+        "n": 96,
+        "optimal": 96
+      },
+      "all": {
+        "canonical": 313,
+        "excess": 0,
+        "n": 384,
+        "optimal": 384
+      }
+    }
+  },
+  "layouts": 46080,
+  "models": {
+    "00-mean/comparison": {
+      "6": {
+        "canonical": 834,
+        "excess": 12,
+        "n": 864,
+        "optimal": 855
+      },
+      "7": {
+        "canonical": 834,
+        "excess": 30,
+        "n": 864,
+        "optimal": 840
+      },
+      "8": {
+        "canonical": 827,
+        "excess": 29,
+        "n": 864,
+        "optimal": 838
+      },
+      "9": {
+        "canonical": 758,
+        "excess": 74,
+        "n": 864,
+        "optimal": 804
+      },
+      "all": {
+        "canonical": 3253,
+        "excess": 145,
+        "n": 3456,
+        "optimal": 3337
+      }
+    },
+    "00-mean/rank": {
+      "6": {
+        "canonical": 778,
+        "excess": 89,
+        "n": 864,
+        "optimal": 796
+      },
+      "7": {
+        "canonical": 648,
+        "excess": 311,
+        "n": 864,
+        "optimal": 690
+      },
+      "8": {
+        "canonical": 659,
+        "excess": 299,
+        "n": 864,
+        "optimal": 687
+      },
+      "9": {
+        "canonical": 607,
+        "excess": 479,
+        "n": 864,
+        "optimal": 667
+      },
+      "all": {
+        "canonical": 2692,
+        "excess": 1178,
+        "n": 3456,
+        "optimal": 2840
+      }
+    },
+    "00-s109/comparison": {
+      "6": {
+        "canonical": 277,
+        "excess": 0,
+        "n": 288,
+        "optimal": 288
+      },
+      "7": {
+        "canonical": 280,
+        "excess": 11,
+        "n": 288,
+        "optimal": 280
+      },
+      "8": {
+        "canonical": 278,
+        "excess": 6,
+        "n": 288,
+        "optimal": 282
+      },
+      "9": {
+        "canonical": 253,
+        "excess": 29,
+        "n": 288,
+        "optimal": 265
+      },
+      "all": {
+        "canonical": 1088,
+        "excess": 46,
+        "n": 1152,
+        "optimal": 1115
+      }
+    },
+    "00-s109/rank": {
+      "6": {
+        "canonical": 266,
+        "excess": 26,
+        "n": 288,
+        "optimal": 272
+      },
+      "7": {
+        "canonical": 211,
+        "excess": 140,
+        "n": 288,
+        "optimal": 219
+      },
+      "8": {
+        "canonical": 230,
+        "excess": 70,
+        "n": 288,
+        "optimal": 239
+      },
+      "9": {
+        "canonical": 197,
+        "excess": 198,
+        "n": 288,
+        "optimal": 217
+      },
+      "all": {
+        "canonical": 904,
+        "excess": 434,
+        "n": 1152,
+        "optimal": 947
+      }
+    },
+    "00-s42/comparison": {
+      "6": {
+        "canonical": 279,
+        "excess": 9,
+        "n": 288,
+        "optimal": 282
+      },
+      "7": {
+        "canonical": 275,
+        "excess": 16,
+        "n": 288,
+        "optimal": 275
+      },
+      "8": {
+        "canonical": 276,
+        "excess": 11,
+        "n": 288,
+        "optimal": 277
+      },
+      "9": {
+        "canonical": 250,
+        "excess": 28,
+        "n": 288,
+        "optimal": 265
+      },
+      "all": {
+        "canonical": 1080,
+        "excess": 64,
+        "n": 1152,
+        "optimal": 1099
+      }
+    },
+    "00-s42/rank": {
+      "6": {
+        "canonical": 252,
+        "excess": 36,
+        "n": 288,
+        "optimal": 258
+      },
+      "7": {
+        "canonical": 224,
+        "excess": 86,
+        "n": 288,
+        "optimal": 239
+      },
+      "8": {
+        "canonical": 206,
+        "excess": 124,
+        "n": 288,
+        "optimal": 219
+      },
+      "9": {
+        "canonical": 214,
+        "excess": 146,
+        "n": 288,
+        "optimal": 231
+      },
+      "all": {
+        "canonical": 896,
+        "excess": 392,
+        "n": 1152,
+        "optimal": 947
+      }
+    },
+    "00-s73/comparison": {
+      "6": {
+        "canonical": 278,
+        "excess": 3,
+        "n": 288,
+        "optimal": 285
+      },
+      "7": {
+        "canonical": 279,
+        "excess": 3,
+        "n": 288,
+        "optimal": 285
+      },
+      "8": {
+        "canonical": 273,
+        "excess": 12,
+        "n": 288,
+        "optimal": 279
+      },
+      "9": {
+        "canonical": 255,
+        "excess": 17,
+        "n": 288,
+        "optimal": 274
+      },
+      "all": {
+        "canonical": 1085,
+        "excess": 35,
+        "n": 1152,
+        "optimal": 1123
+      }
+    },
+    "00-s73/rank": {
+      "6": {
+        "canonical": 260,
+        "excess": 27,
+        "n": 288,
+        "optimal": 266
+      },
+      "7": {
+        "canonical": 213,
+        "excess": 85,
+        "n": 288,
+        "optimal": 232
+      },
+      "8": {
+        "canonical": 223,
+        "excess": 105,
+        "n": 288,
+        "optimal": 229
+      },
+      "9": {
+        "canonical": 196,
+        "excess": 135,
+        "n": 288,
+        "optimal": 219
+      },
+      "all": {
+        "canonical": 892,
+        "excess": 352,
+        "n": 1152,
+        "optimal": 946
+      }
+    },
+    "00-vote/comparison": {
+      "6": {
+        "canonical": 278,
+        "excess": 3,
+        "n": 288,
+        "optimal": 285
+      },
+      "7": {
+        "canonical": 277,
+        "excess": 14,
+        "n": 288,
+        "optimal": 277
+      },
+      "8": {
+        "canonical": 279,
+        "excess": 8,
+        "n": 288,
+        "optimal": 280
+      },
+      "9": {
+        "canonical": 255,
+        "excess": 21,
+        "n": 288,
+        "optimal": 271
+      },
+      "all": {
+        "canonical": 1089,
+        "excess": 46,
+        "n": 1152,
+        "optimal": 1113
+      }
+    },
+    "00-vote/rank": {
+      "6": {
+        "canonical": 270,
+        "excess": 17,
+        "n": 288,
+        "optimal": 273
+      },
+      "7": {
+        "canonical": 225,
+        "excess": 78,
+        "n": 288,
+        "optimal": 237
+      },
+      "8": {
+        "canonical": 230,
+        "excess": 76,
+        "n": 288,
+        "optimal": 237
+      },
+      "9": {
+        "canonical": 209,
+        "excess": 137,
+        "n": 288,
+        "optimal": 225
+      },
+      "all": {
+        "canonical": 934,
+        "excess": 308,
+        "n": 1152,
+        "optimal": 972
+      }
+    },
+    "01-mean/comparison": {
+      "6": {
+        "canonical": 833,
+        "excess": 0,
+        "n": 864,
+        "optimal": 864
+      },
+      "7": {
+        "canonical": 845,
+        "excess": 9,
+        "n": 864,
+        "optimal": 855
+      },
+      "8": {
+        "canonical": 829,
+        "excess": 23,
+        "n": 864,
+        "optimal": 844
+      },
+      "9": {
+        "canonical": 776,
+        "excess": 65,
+        "n": 864,
+        "optimal": 817
+      },
+      "all": {
+        "canonical": 3283,
+        "excess": 97,
+        "n": 3456,
+        "optimal": 3380
+      }
+    },
+    "01-mean/rank": {
+      "6": {
+        "canonical": 750,
+        "excess": 68,
+        "n": 864,
+        "optimal": 803
+      },
+      "7": {
+        "canonical": 671,
+        "excess": 190,
+        "n": 864,
+        "optimal": 744
+      },
+      "8": {
+        "canonical": 685,
+        "excess": 246,
+        "n": 864,
+        "optimal": 731
+      },
+      "9": {
+        "canonical": 638,
+        "excess": 334,
+        "n": 864,
+        "optimal": 712
+      },
+      "all": {
+        "canonical": 2744,
+        "excess": 838,
+        "n": 3456,
+        "optimal": 2990
+      }
+    },
+    "01-s109/comparison": {
+      "6": {
+        "canonical": 281,
+        "excess": 0,
+        "n": 288,
+        "optimal": 288
+      },
+      "7": {
+        "canonical": 282,
+        "excess": 6,
+        "n": 288,
+        "optimal": 282
+      },
+      "8": {
+        "canonical": 276,
+        "excess": 6,
+        "n": 288,
+        "optimal": 282
+      },
+      "9": {
+        "canonical": 263,
+        "excess": 21,
+        "n": 288,
+        "optimal": 273
+      },
+      "all": {
+        "canonical": 1102,
+        "excess": 33,
+        "n": 1152,
+        "optimal": 1125
+      }
+    },
+    "01-s109/rank": {
+      "6": {
+        "canonical": 258,
+        "excess": 22,
+        "n": 288,
+        "optimal": 270
+      },
+      "7": {
+        "canonical": 214,
+        "excess": 73,
+        "n": 288,
+        "optimal": 244
+      },
+      "8": {
+        "canonical": 226,
+        "excess": 85,
+        "n": 288,
+        "optimal": 239
+      },
+      "9": {
+        "canonical": 221,
+        "excess": 83,
+        "n": 288,
+        "optimal": 248
+      },
+      "all": {
+        "canonical": 919,
+        "excess": 263,
+        "n": 1152,
+        "optimal": 1001
+      }
+    },
+    "01-s42/comparison": {
+      "6": {
+        "canonical": 279,
+        "excess": 0,
+        "n": 288,
+        "optimal": 288
+      },
+      "7": {
+        "canonical": 278,
+        "excess": 3,
+        "n": 288,
+        "optimal": 285
+      },
+      "8": {
+        "canonical": 276,
+        "excess": 15,
+        "n": 288,
+        "optimal": 276
+      },
+      "9": {
+        "canonical": 261,
+        "excess": 11,
+        "n": 288,
+        "optimal": 280
+      },
+      "all": {
+        "canonical": 1094,
+        "excess": 29,
+        "n": 1152,
+        "optimal": 1129
+      }
+    },
+    "01-s42/rank": {
+      "6": {
+        "canonical": 251,
+        "excess": 22,
+        "n": 288,
+        "optimal": 266
+      },
+      "7": {
+        "canonical": 214,
+        "excess": 88,
+        "n": 288,
+        "optimal": 234
+      },
+      "8": {
+        "canonical": 232,
+        "excess": 85,
+        "n": 288,
+        "optimal": 245
+      },
+      "9": {
+        "canonical": 206,
+        "excess": 129,
+        "n": 288,
+        "optimal": 230
+      },
+      "all": {
+        "canonical": 903,
+        "excess": 324,
+        "n": 1152,
+        "optimal": 975
+      }
+    },
+    "01-s73/comparison": {
+      "6": {
+        "canonical": 273,
+        "excess": 0,
+        "n": 288,
+        "optimal": 288
+      },
+      "7": {
+        "canonical": 285,
+        "excess": 0,
+        "n": 288,
+        "optimal": 288
+      },
+      "8": {
+        "canonical": 277,
+        "excess": 2,
+        "n": 288,
+        "optimal": 286
+      },
+      "9": {
+        "canonical": 252,
+        "excess": 33,
+        "n": 288,
+        "optimal": 264
+      },
+      "all": {
+        "canonical": 1087,
+        "excess": 35,
+        "n": 1152,
+        "optimal": 1126
+      }
+    },
+    "01-s73/rank": {
+      "6": {
+        "canonical": 241,
+        "excess": 24,
+        "n": 288,
+        "optimal": 267
+      },
+      "7": {
+        "canonical": 243,
+        "excess": 29,
+        "n": 288,
+        "optimal": 266
+      },
+      "8": {
+        "canonical": 227,
+        "excess": 76,
+        "n": 288,
+        "optimal": 247
+      },
+      "9": {
+        "canonical": 211,
+        "excess": 122,
+        "n": 288,
+        "optimal": 234
+      },
+      "all": {
+        "canonical": 922,
+        "excess": 251,
+        "n": 1152,
+        "optimal": 1014
+      }
+    },
+    "01-vote/comparison": {
+      "6": {
+        "canonical": 279,
+        "excess": 0,
+        "n": 288,
+        "optimal": 288
+      },
+      "7": {
+        "canonical": 288,
+        "excess": 0,
+        "n": 288,
+        "optimal": 288
+      },
+      "8": {
+        "canonical": 283,
+        "excess": 2,
+        "n": 288,
+        "optimal": 286
+      },
+      "9": {
+        "canonical": 272,
+        "excess": 11,
+        "n": 288,
+        "optimal": 280
+      },
+      "all": {
+        "canonical": 1122,
+        "excess": 13,
+        "n": 1152,
+        "optimal": 1142
+      }
+    },
+    "01-vote/rank": {
+      "6": {
+        "canonical": 257,
+        "excess": 16,
+        "n": 288,
+        "optimal": 272
+      },
+      "7": {
+        "canonical": 231,
+        "excess": 50,
+        "n": 288,
+        "optimal": 256
+      },
+      "8": {
+        "canonical": 236,
+        "excess": 79,
+        "n": 288,
+        "optimal": 248
+      },
+      "9": {
+        "canonical": 227,
+        "excess": 74,
+        "n": 288,
+        "optimal": 247
+      },
+      "all": {
+        "canonical": 951,
+        "excess": 219,
+        "n": 1152,
+        "optimal": 1023
+      }
+    },
+    "base/comparison": {
+      "6": {
+        "canonical": 21,
+        "excess": 1148,
+        "n": 288,
+        "optimal": 29
+      },
+      "7": {
+        "canonical": 25,
+        "excess": 1314,
+        "n": 288,
+        "optimal": 38
+      },
+      "8": {
+        "canonical": 9,
+        "excess": 1655,
+        "n": 288,
+        "optimal": 21
+      },
+      "9": {
+        "canonical": 4,
+        "excess": 2378,
+        "n": 288,
+        "optimal": 11
+      },
+      "all": {
+        "canonical": 59,
+        "excess": 6495,
+        "n": 1152,
+        "optimal": 99
+      }
+    },
+    "base/rank": {
+      "6": {
+        "canonical": 16,
+        "excess": 1377,
+        "n": 288,
+        "optimal": 21
+      },
+      "7": {
+        "canonical": 7,
+        "excess": 1767,
+        "n": 288,
+        "optimal": 11
+      },
+      "8": {
+        "canonical": 1,
+        "excess": 2324,
+        "n": 288,
+        "optimal": 1
+      },
+      "9": {
+        "canonical": 1,
+        "excess": 2693,
+        "n": 288,
+        "optimal": 2
+      },
+      "all": {
+        "canonical": 25,
+        "excess": 8161,
+        "n": 1152,
+        "optimal": 35
+      }
+    },
+    "orient14/comparison": {
+      "6": {
+        "canonical": 276,
+        "excess": 4,
+        "n": 288,
+        "optimal": 284
+      },
+      "7": {
+        "canonical": 267,
+        "excess": 24,
+        "n": 288,
+        "optimal": 267
+      },
+      "8": {
+        "canonical": 259,
+        "excess": 37,
+        "n": 288,
+        "optimal": 263
+      },
+      "9": {
+        "canonical": 254,
+        "excess": 22,
+        "n": 288,
+        "optimal": 271
+      },
+      "all": {
+        "canonical": 1056,
+        "excess": 87,
+        "n": 1152,
+        "optimal": 1085
+      }
+    },
+    "orient14/rank": {
+      "6": {
+        "canonical": 273,
+        "excess": 20,
+        "n": 288,
+        "optimal": 275
+      },
+      "7": {
+        "canonical": 211,
+        "excess": 73,
+        "n": 288,
+        "optimal": 243
+      },
+      "8": {
+        "canonical": 226,
+        "excess": 89,
+        "n": 288,
+        "optimal": 237
+      },
+      "9": {
+        "canonical": 215,
+        "excess": 120,
+        "n": 288,
+        "optimal": 240
+      },
+      "all": {
+        "canonical": 925,
+        "excess": 302,
+        "n": 1152,
+        "optimal": 995
+      }
+    }
+  },
+  "primary": {
+    "interval95_pp": [
+      -0.5922165820642978,
+      2.373887240356083
+    ],
+    "paired": {
+      "both": 1126,
+      "median_only": 8,
+      "neither": 2,
+      "vote_only": 16
+    },
+    "pp": 0.6944444444444444
+  }
+}

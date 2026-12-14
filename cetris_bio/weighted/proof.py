@@ -18,8 +18,8 @@ def solve(a,b,w):
     layout=arrange(a)
     splits=[]
     order=blocks(b,splits)
-    assert len(layout)==len(set(layout))==2048
-    assert sorted(order)==list(range(12)) and len(splits)==11
+    assert len(layout)==len(set(layout))==2**(len(w)-1)
+    assert sorted(order)==list(range(len(w))) and len(splits)==len(w)-1
     best=heuristic=sum(w)**2
     audit=[]
     for ix,source in enumerate(layout):
@@ -49,9 +49,9 @@ def solve(a,b,w):
         best=min(c,best);heuristic=min(h,heuristic)
     return dict(opt=best,rule=heuristic,optimal_orders=sum(c==best for c,h in audit),rule_orders=sum(h==heuristic for c,h in audit),example=audit[0])
 def paircheck(a,b,w):
-    # A second exact check uses a weighted Hamming distance on the 66 unordered pairs.
+    # A second exact check uses a weighted Hamming distance on all unordered pairs.
     # Each integer lookup table covers at most 11 bits of the disagreement vector.
-    pairs=list(combinations(range(12),2))
+    pairs=list(combinations(range(len(w)),2))
     def mask(p):
         pos={v:i for i,v in enumerate(p)}
         return sum((pos[i]>pos[j])<<k for k,(i,j) in enumerate(pairs))
@@ -73,7 +73,7 @@ def paircheck(a,b,w):
     return best
 def verify(case,full=False):
     a,b,w=case['left'],case['right'],case['weights']
-    assert len(w)==12 and all(type(v) is int and v>0 for v in w)
+    assert 2<=len(w)<=12 and all(type(v) is int and v>0 for v in w)
     lr=solve(a,b,w);rl=solve(b,a,w)
     assert lr['opt']==rl['opt']==case['opt'] and lr['rule']==case['lr'] and rl['rule']==case['rl']
     if full:assert paircheck(a,b,w)==case['opt']

@@ -52,7 +52,24 @@ def global_check():
     assert Q(113705638880,10**12)<Q(3,2)-2*hi<Q(3,2)-2*lo<Q(113705638881,10**12)
     print('Checked split coefficients through degree 99 and shape envelopes through 46 leaves.')
 
+def limits():
+    # Realize the sharp local bound at nine fractions of the total rank set.
+    for i in range(1,10):
+        n=200000
+        a=b=i*10000
+        cap=Q(n-2*a,2*n-2*a)
+        k=int(b*cap)-2
+        j=a//2+1
+        u=n-a-b
+        x=list(range(k,k+j))+list(range(k+j+u+b-k,n))
+        y=list(range(k))+list(range(k+j+u,k+j+u+b-k))
+        assert len(x)==a and len(y)==b and med2(x)<med2(y) and sum(x)<sum(y)
+        delta=1-2*Q(j*(b-k),a*b)
+        assert 0<delta<cap and cap-delta<Q(1,1500)
+    print('Checked near-sharp local examples at nine relative sizes.')
+
 if __name__=='__main__':
     if not __debug__:raise RuntimeError('Use assertions')
     local(12)
     global_check()
+    limits()

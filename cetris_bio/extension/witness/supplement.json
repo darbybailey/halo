@@ -1,0 +1,218 @@
+{
+  "continuations": {
+    "b12complete-lr-10-s109-d44-1214": {
+      "app_sha256": "4233560dad06d9485bd9f1b8c1a0b3ca3cd91f9b33ad09866341a2fa746fe3fa",
+      "call_sha256": "05d9bf94db4442003d133b4ff2435bcf609144c52ddef3ce0a4bd295b998befc",
+      "finish": "2026-12-14T02:43:33+00:00",
+      "provider_created": "2026-12-13 21:18:49-05:00",
+      "provider_stopped": "2026-12-13 21:43:41-05:00",
+      "receipt_sha256": "507916064de695abddae10635ad9962d0cb5326cd245ee2b9d547d6fccf2c94d",
+      "run": "b12complete-lr-10-s109-d44-1214",
+      "start": "2026-12-14T02:38:19+00:00",
+      "submitted": "2026-12-14T02:18:50+00:00",
+      "worker_seconds": 314
+    },
+    "b12complete-lr-10-s73-d42-1214": {
+      "app_sha256": "1d6fd10f348ec49d932bb5b40aff8c0a0bd2f9a38505a95e16766d16f0daccf8",
+      "call_sha256": "8ebf8c98c1503e0c734a7e2d13e3845b9b9bc001958b08e6d05329f121f56939",
+      "finish": "2026-12-14T02:27:17+00:00",
+      "provider_created": "2026-12-13 21:18:49-05:00",
+      "provider_stopped": "2026-12-13 21:27:39-05:00",
+      "receipt_sha256": "60148c201258c0541a83ed3f06315e7c5f27ceceb918ba1841b0729d8a824f22",
+      "run": "b12complete-lr-10-s73-d42-1214",
+      "start": "2026-12-14T02:20:45+00:00",
+      "submitted": "2026-12-14T02:18:50+00:00",
+      "worker_seconds": 392
+    },
+    "b12complete-lr-10-s73-d43-1214": {
+      "app_sha256": "69e9d4792213d36c51a76f9f1b1157376a27aa9dcad943454a05db4064a53053",
+      "call_sha256": "9ac5efa3accc66067d05365a6395c02c82dffda1355b69da68e9510e5a4eddda",
+      "finish": "2026-12-14T02:29:44+00:00",
+      "provider_created": "2026-12-13 21:18:49-05:00",
+      "provider_stopped": "2026-12-13 21:29:53-05:00",
+      "receipt_sha256": "aa731e073801391dbc741eb61f91eacfafe13dbe9796776cf4dcf091d94bca95",
+      "run": "b12complete-lr-10-s73-d43-1214",
+      "start": "2026-12-14T02:24:21+00:00",
+      "submitted": "2026-12-14T02:18:50+00:00",
+      "worker_seconds": 323
+    },
+    "b12complete-lr-10-s73-d44-1214": {
+      "app_sha256": "5bff0d51ffad2e3967f897f22f7393ecccd498187955cfc479bd68422e0cd655",
+      "call_sha256": "36f1b9a94fe4a63a91d0baa37c7c425cc98c613367783f82c49c4801f1ed9cd6",
+      "finish": "2026-12-14T02:27:41+00:00",
+      "provider_created": "2026-12-13 21:18:49-05:00",
+      "provider_stopped": "2026-12-13 21:27:57-05:00",
+      "receipt_sha256": "740742ef79b392d8da982981d2aa5ca36388e2e45d9f483bab06710c530731cc",
+      "run": "b12complete-lr-10-s73-d44-1214",
+      "start": "2026-12-14T02:21:42+00:00",
+      "submitted": "2026-12-14T02:18:50+00:00",
+      "worker_seconds": 359
+    },
+    "b12complete-lr-11-s42-d43-1214": {
+      "app_sha256": "1775de634b72cc585d41529eed66bc309911f65c1d61491fed2610249832672a",
+      "call_sha256": "2c0a508546ef377bd326d11f0e8ac974b3a53aae2911e1bee7c4d079c568615b",
+      "finish": "2026-12-14T02:33:39+00:00",
+      "provider_created": "2026-12-13 21:18:49-05:00",
+      "provider_stopped": "2026-12-13 21:33:49-05:00",
+      "receipt_sha256": "667f2a624a65911b8e996403b605f019eee04b4fb3fa74f4802c1bfcaca9bb4d",
+      "run": "b12complete-lr-11-s42-d43-1214",
+      "start": "2026-12-14T02:28:24+00:00",
+      "submitted": "2026-12-14T02:18:50+00:00",
+      "worker_seconds": 315
+    },
+    "b12complete-lr-11-s42-d44-1214": {
+      "app_sha256": "92d52e28424d56a2f306ffb29e50b2ba79c687b38f1045cdc8301b8f9d8854b0",
+      "call_sha256": "05907ea43065d7ffaff75a01b8e1c556acae54dae4d594cdec5ba746c9c6674a",
+      "finish": "2026-12-14T02:37:36+00:00",
+      "provider_created": "2026-12-13 21:18:49-05:00",
+      "provider_stopped": "2026-12-13 21:37:44-05:00",
+      "receipt_sha256": "9a1372570b83c18cbadd4d1488a76e5422ad2115fad3d622c3ad49b5b788be86",
+      "run": "b12complete-lr-11-s42-d44-1214",
+      "start": "2026-12-14T02:32:24+00:00",
+      "submitted": "2026-12-14T02:18:50+00:00",
+      "worker_seconds": 312
+    },
+    "b12complete-rl-11-s42-d44-1214": {
+      "app_sha256": "eecce57f2c1fa5ab8c536611894a82cb832660e766337e2051ff24749381a94e",
+      "call_sha256": "792d4686340b53eb1e9bd60397b0dc3187882cc27cbfb60c32d49b0a44432997",
+      "finish": "2026-12-14T02:35:33+00:00",
+      "provider_created": "2026-12-13 21:18:49-05:00",
+      "provider_stopped": "2026-12-13 21:35:44-05:00",
+      "receipt_sha256": "aa23357e1e1be98ceee19b9299fca6dd5f7fb7ceb3d5d95cd8c9363a55fb4c44",
+      "run": "b12complete-rl-11-s42-d44-1214",
+      "start": "2026-12-14T02:30:31+00:00",
+      "submitted": "2026-12-14T02:18:50+00:00",
+      "worker_seconds": 302
+    }
+  },
+  "files": {
+    "lr-10-s109-42": {
+      "mask_sha256": "60e5cf412452de24691173b3056ae026271984d90382cfcd8fbde9cd95f40b89",
+      "prediction_sha256": "8040eb96ef8f799d8724050f53cf5990d08c34840faa30e7d5dcf60ac08504b2"
+    },
+    "lr-10-s109-43": {
+      "mask_sha256": "9bcd8efd1ec5c9dee4bc7e760de4d96918868d5f5259d8b4a11f917cb3ec72f5",
+      "prediction_sha256": "3795ef8779520a573266d96f4f464d20ffcc6bcb0f737e59a2f689f844b546c9"
+    },
+    "lr-10-s109-44": {
+      "mask_sha256": "fdc7d075858608a12656edfc9a52d992ad58dcc6c6f956c5c49f0ac4b34c0849",
+      "prediction_sha256": "733a943772f31babe6f33dc8a1a129451a068ac76ae950317fa473b8550d7ad2"
+    },
+    "lr-10-s73-42": {
+      "mask_sha256": "08e4e9668da8818fd66fbc58e46e979f0b3e6889abc6bdfe1c33a4737872c65f",
+      "prediction_sha256": "5d7f2676fe2759583a17c5f3246587c396bc76401f1cc041f2356cbe71d43a84"
+    },
+    "lr-10-s73-43": {
+      "mask_sha256": "87e37f3811e45fb2b42745e119c20b6455e6a78d094fdcd9eea6a84f7cbaabc8",
+      "prediction_sha256": "be5e1a0550cdb9b73c53a9c083e7ff4b3bdd0058438ecb605225ad97f41d2f6c"
+    },
+    "lr-10-s73-44": {
+      "mask_sha256": "6e07eb3364bf37683004a8f2950c0bd8b616c2874c73da6eecc1217c5c6c7606",
+      "prediction_sha256": "971ac5bcde4a4e91f23eeaa8f2545f0b5e7f2cbdc9ca61364b2200759136f143"
+    },
+    "lr-11-s42-42": {
+      "mask_sha256": "ce94f6a4c80e097e270061bb8541deb385323b942d0e49d1ada7c5c8f202bda4",
+      "prediction_sha256": "7fe60d22c796f7a71b400abf26fe4fc5a7d1b2aacf963acad03781520d9c60d8"
+    },
+    "lr-11-s42-43": {
+      "mask_sha256": "d452cb10c5e91d6fa0d4455eb762e166cd054331a5950ae93e1fedd508391e35",
+      "prediction_sha256": "6054ffcec9d6f8769b80e4c447ca01c70e3e4824309ca9bc7a2303b2fadb5266"
+    },
+    "lr-11-s42-44": {
+      "mask_sha256": "b6100156e63ccfe3b9111ba488472697a4808afb8905dfe117b40635a01d4314",
+      "prediction_sha256": "10fe17b3a5ec811e8679c005fd971f9b42d6bcce055a0c1531fec8c421c13038"
+    },
+    "rl-11-s42-42": {
+      "mask_sha256": "d5c072e6b54b47cc6a611c72740388e216cd84f7bb51cd7bf633193b1e3df8fe",
+      "prediction_sha256": "424815416c6829fe9214132bbb897384094aa675b46d63523c427a7acb9df04e"
+    },
+    "rl-11-s42-43": {
+      "mask_sha256": "686a73d068fa6aa68650f7578eb98e6749656e1a04b7bf40a6cf5a2aaef739f4",
+      "prediction_sha256": "e2fe80435dce5cea162c02a3a36a47368863f52eab5fe393aea78915f75e3b09"
+    },
+    "rl-11-s42-44": {
+      "mask_sha256": "011c50462ba195c8215e55b7e8e39cc91eff36f060a6476f1b7966b309cd6c9a",
+      "prediction_sha256": "83db7f10e3e78041011a4a75ab987dff2703d0666fe9e7ca5781aec7c7f0d65e"
+    }
+  },
+  "original": {
+    "lr-10-s109": {
+      "app_sha256": "eb4bc7049016024b9cda7b2cbf60cc7531d452cfc56ec43bfb102c2006c465a4",
+      "call_sha256": "fb99dbc2bd0c60d54403ee8d1dacf5376a88153bdf8623f890dbaf6ff40a7c20",
+      "claim_sha256": "894dab1ddef4e40512518ea19713b4ece16863a5dcb27138e61adb9fe2affed7",
+      "local_status": "TimeoutError",
+      "original_receipt_sha256": "19531ae98201465e781194de7521b1a00b583ee7ec25db8acdd3d960932e247e",
+      "provider_created": "2026-12-13 20:43:43-05:00",
+      "provider_stopped": "2026-12-13 21:17:00-05:00",
+      "run": "boundary12-lr-10-s109-1214",
+      "seeds": [
+        42,
+        43
+      ],
+      "start": "2026-12-14T02:02:55+00:00",
+      "submitted": "2026-12-14T01:43:46+00:00",
+      "volume_status": "Partial volume snapshot. No worker completion claimed."
+    },
+    "lr-10-s73": {
+      "app_sha256": "471491417baad8e62154f5242d22e65944d42a0b9b337fc128354528e1eb59e9",
+      "call_sha256": "8d23c340488d438497627229b63cb79c9ef42b0944883bbcde02e5b13ae78e46",
+      "claim_sha256": "bbf2441c07dfca4239e5d5345e84195ad5f7d2f4552fefe98e14bef7a18983b2",
+      "local_status": "TimeoutError",
+      "original_receipt_sha256": "60603e5d5d16c35338bfffd87057ffe770b6ebd97d81bd9415161ce4465e3852",
+      "provider_created": "2026-12-13 20:43:43-05:00",
+      "provider_stopped": "2026-12-13 21:16:56-05:00",
+      "run": "boundary12-lr-10-s73-1214",
+      "seeds": [],
+      "start": "2026-12-14T02:14:24+00:00",
+      "submitted": "2026-12-14T01:43:46+00:00",
+      "volume_status": "Partial volume snapshot. No worker completion claimed."
+    },
+    "lr-11-s42": {
+      "app_sha256": "8b9b7b43c9b65e3293508d79e13b299282b27916ddff9529f1f7138076602619",
+      "call_sha256": "4750dc6b7e7003895836eede2e4b45e30c39a123e9191f936694e4ab27dffea1",
+      "claim_sha256": "c4691067dcacdbc69911089dae3c441cb500027e95e20be87f5019d1ab39cd08",
+      "local_status": "TimeoutError",
+      "original_receipt_sha256": "1c8aeb9f666567555fe13e0221955d067306702e5ea6c91522e829c7fc7703d2",
+      "provider_created": "2026-12-13 20:43:43-05:00",
+      "provider_stopped": "2026-12-13 21:16:56-05:00",
+      "run": "boundary12-lr-11-s42-1214",
+      "seeds": [
+        42
+      ],
+      "start": "2026-12-14T02:11:05+00:00",
+      "submitted": "2026-12-14T01:43:46+00:00",
+      "volume_status": "Partial volume snapshot. No worker completion claimed."
+    },
+    "rl-11-s42": {
+      "app_sha256": "7a7084efad74e9f1202b91bf4e8781d51a785a8a01c65e250a2ea5506aa60b03",
+      "call_sha256": "fafc38af56fd25248bd0e9af91928be48419e9c97dd8b937cf4a1cfc72624fea",
+      "claim_sha256": "e4609aa48d88029d7836e74c358ade4a30f0ef8230d0ed64739780a1b9e7bbdc",
+      "local_status": "TimeoutError",
+      "original_receipt_sha256": "4bf96fb2a7e69fe2717aa168f2cc2ac99dc70c194bcae8006e39c784af574cb4",
+      "provider_created": "2026-12-13 20:43:43-05:00",
+      "provider_stopped": "2026-12-13 21:16:57-05:00",
+      "run": "boundary12-rl-11-s42-1214",
+      "seeds": [
+        42,
+        43
+      ],
+      "start": "2026-12-14T02:03:01+00:00",
+      "submitted": "2026-12-14T01:43:46+00:00",
+      "volume_status": "Partial volume snapshot. No worker completion claimed."
+    }
+  },
+  "sources": {
+    "lr-10-s109-42": "boundary12-lr-10-s109-1214",
+    "lr-10-s109-43": "boundary12-lr-10-s109-1214",
+    "lr-10-s109-44": "b12complete-lr-10-s109-d44-1214",
+    "lr-10-s73-42": "b12complete-lr-10-s73-d42-1214",
+    "lr-10-s73-43": "b12complete-lr-10-s73-d43-1214",
+    "lr-10-s73-44": "b12complete-lr-10-s73-d44-1214",
+    "lr-11-s42-42": "boundary12-lr-11-s42-1214",
+    "lr-11-s42-43": "b12complete-lr-11-s42-d43-1214",
+    "lr-11-s42-44": "b12complete-lr-11-s42-d44-1214",
+    "rl-11-s42-42": "boundary12-rl-11-s42-1214",
+    "rl-11-s42-43": "boundary12-rl-11-s42-1214",
+    "rl-11-s42-44": "b12complete-rl-11-s42-d44-1214"
+  }
+}

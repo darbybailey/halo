@@ -1,0 +1,354 @@
+{
+  "counts": {
+    "10/ranks/00": {
+      "excess": 748,
+      "hit": 826,
+      "individual": 2399,
+      "median": 1074,
+      "median_excess": 213,
+      "median_only": 300,
+      "n": 1176,
+      "vote_only": 52
+    },
+    "10/ranks/01": {
+      "excess": 559,
+      "hit": 900,
+      "individual": 2663,
+      "median": 1074,
+      "median_excess": 213,
+      "median_only": 246,
+      "n": 1176,
+      "vote_only": 72
+    },
+    "10/ranks/10": {
+      "excess": 660,
+      "hit": 880,
+      "individual": 2571,
+      "median": 1074,
+      "median_excess": 213,
+      "median_only": 262,
+      "n": 1176,
+      "vote_only": 68
+    },
+    "10/ranks/11": {
+      "excess": 623,
+      "hit": 878,
+      "individual": 2517,
+      "median": 1074,
+      "median_excess": 213,
+      "median_only": 269,
+      "n": 1176,
+      "vote_only": 73
+    },
+    "10/signs/00": {
+      "excess": 242,
+      "hit": 1027,
+      "individual": 3041,
+      "median": 1074,
+      "median_excess": 213,
+      "median_only": 132,
+      "n": 1176,
+      "vote_only": 85
+    },
+    "10/signs/01": {
+      "excess": 196,
+      "hit": 1066,
+      "individual": 3076,
+      "median": 1074,
+      "median_excess": 213,
+      "median_only": 93,
+      "n": 1176,
+      "vote_only": 85
+    },
+    "10/signs/10": {
+      "excess": 286,
+      "hit": 1021,
+      "individual": 2991,
+      "median": 1074,
+      "median_excess": 213,
+      "median_only": 135,
+      "n": 1176,
+      "vote_only": 82
+    },
+    "10/signs/11": {
+      "excess": 362,
+      "hit": 1010,
+      "individual": 2945,
+      "median": 1074,
+      "median_excess": 213,
+      "median_only": 147,
+      "n": 1176,
+      "vote_only": 83
+    },
+    "11/ranks/00": {
+      "excess": 1224,
+      "hit": 814,
+      "individual": 2319,
+      "median": 1119,
+      "median_excess": 270,
+      "median_only": 369,
+      "n": 1242,
+      "vote_only": 64
+    },
+    "11/ranks/01": {
+      "excess": 1292,
+      "hit": 845,
+      "individual": 2436,
+      "median": 1119,
+      "median_excess": 270,
+      "median_only": 339,
+      "n": 1242,
+      "vote_only": 65
+    },
+    "11/ranks/10": {
+      "excess": 1232,
+      "hit": 816,
+      "individual": 2353,
+      "median": 1119,
+      "median_excess": 270,
+      "median_only": 368,
+      "n": 1242,
+      "vote_only": 65
+    },
+    "11/ranks/11": {
+      "excess": 1137,
+      "hit": 834,
+      "individual": 2401,
+      "median": 1119,
+      "median_excess": 270,
+      "median_only": 354,
+      "n": 1242,
+      "vote_only": 69
+    },
+    "11/signs/00": {
+      "excess": 377,
+      "hit": 1104,
+      "individual": 3192,
+      "median": 1119,
+      "median_excess": 270,
+      "median_only": 106,
+      "n": 1242,
+      "vote_only": 91
+    },
+    "11/signs/01": {
+      "excess": 372,
+      "hit": 1079,
+      "individual": 3041,
+      "median": 1119,
+      "median_excess": 270,
+      "median_only": 143,
+      "n": 1242,
+      "vote_only": 103
+    },
+    "11/signs/10": {
+      "excess": 371,
+      "hit": 1079,
+      "individual": 3102,
+      "median": 1119,
+      "median_excess": 270,
+      "median_only": 133,
+      "n": 1242,
+      "vote_only": 93
+    },
+    "11/signs/11": {
+      "excess": 527,
+      "hit": 1067,
+      "individual": 3051,
+      "median": 1119,
+      "median_excess": 270,
+      "median_only": 137,
+      "n": 1242,
+      "vote_only": 85
+    },
+    "12/ranks/00": {
+      "excess": 4576,
+      "hit": 1422,
+      "individual": 4036,
+      "median": 2382,
+      "median_excess": 816,
+      "median_only": 1107,
+      "n": 2706,
+      "vote_only": 147
+    },
+    "12/ranks/01": {
+      "excess": 4234,
+      "hit": 1554,
+      "individual": 4365,
+      "median": 2382,
+      "median_excess": 816,
+      "median_only": 990,
+      "n": 2706,
+      "vote_only": 162
+    },
+    "12/ranks/10": {
+      "excess": 4163,
+      "hit": 1510,
+      "individual": 4170,
+      "median": 2382,
+      "median_excess": 816,
+      "median_only": 1036,
+      "n": 2706,
+      "vote_only": 164
+    },
+    "12/ranks/11": {
+      "excess": 3880,
+      "hit": 1528,
+      "individual": 4308,
+      "median": 2382,
+      "median_excess": 816,
+      "median_only": 1027,
+      "n": 2706,
+      "vote_only": 173
+    },
+    "12/signs/00": {
+      "excess": 1743,
+      "hit": 2170,
+      "individual": 6098,
+      "median": 2382,
+      "median_excess": 816,
+      "median_only": 465,
+      "n": 2706,
+      "vote_only": 253
+    },
+    "12/signs/01": {
+      "excess": 2259,
+      "hit": 2071,
+      "individual": 5744,
+      "median": 2382,
+      "median_excess": 816,
+      "median_only": 567,
+      "n": 2706,
+      "vote_only": 256
+    },
+    "12/signs/10": {
+      "excess": 2544,
+      "hit": 1988,
+      "individual": 5627,
+      "median": 2382,
+      "median_excess": 816,
+      "median_only": 630,
+      "n": 2706,
+      "vote_only": 236
+    },
+    "12/signs/11": {
+      "excess": 2834,
+      "hit": 2000,
+      "individual": 5722,
+      "median": 2382,
+      "median_excess": 816,
+      "median_only": 625,
+      "n": 2706,
+      "vote_only": 243
+    },
+    "6\u20139/ranks/00": {
+      "excess": 324,
+      "hit": 941,
+      "individual": 2762,
+      "median": 1116,
+      "median_excess": 87,
+      "median_only": 203,
+      "n": 1152,
+      "vote_only": 28
+    },
+    "6\u20139/ranks/01": {
+      "excess": 205,
+      "hit": 1010,
+      "individual": 2934,
+      "median": 1116,
+      "median_excess": 87,
+      "median_only": 136,
+      "n": 1152,
+      "vote_only": 30
+    },
+    "6\u20139/ranks/10": {
+      "excess": 332,
+      "hit": 955,
+      "individual": 2762,
+      "median": 1116,
+      "median_excess": 87,
+      "median_only": 192,
+      "n": 1152,
+      "vote_only": 31
+    },
+    "6\u20139/ranks/11": {
+      "excess": 332,
+      "hit": 949,
+      "individual": 2761,
+      "median": 1116,
+      "median_excess": 87,
+      "median_only": 198,
+      "n": 1152,
+      "vote_only": 31
+    },
+    "6\u20139/signs/00": {
+      "excess": 42,
+      "hit": 1119,
+      "individual": 3338,
+      "median": 1116,
+      "median_excess": 87,
+      "median_only": 30,
+      "n": 1152,
+      "vote_only": 33
+    },
+    "6\u20139/signs/01": {
+      "excess": 14,
+      "hit": 1138,
+      "individual": 3380,
+      "median": 1116,
+      "median_excess": 87,
+      "median_only": 14,
+      "n": 1152,
+      "vote_only": 36
+    },
+    "6\u20139/signs/10": {
+      "excess": 28,
+      "hit": 1129,
+      "individual": 3334,
+      "median": 1116,
+      "median_excess": 87,
+      "median_only": 23,
+      "n": 1152,
+      "vote_only": 36
+    },
+    "6\u20139/signs/11": {
+      "excess": 27,
+      "hit": 1127,
+      "individual": 3306,
+      "median": 1116,
+      "median_excess": 87,
+      "median_only": 25,
+      "n": 1152,
+      "vote_only": 36
+    }
+  },
+  "vs_median": {
+    "6\u20139/signs/00": {
+      "interval95_pp": [
+        -2.6066350710900474,
+        4.050632911392405
+      ],
+      "pp": 0.2604166666666667
+    },
+    "6\u20139/signs/01": {
+      "interval95_pp": [
+        -0.8726003490401396,
+        5.679012345679013
+      ],
+      "pp": 1.9097222222222223
+    },
+    "6\u20139/signs/10": {
+      "interval95_pp": [
+        -1.8518518518518519,
+        5.192107995846314
+      ],
+      "pp": 1.1284722222222223
+    },
+    "6\u20139/signs/11": {
+      "interval95_pp": [
+        -2.0408163265306123,
+        4.7101449275362315
+      ],
+      "pp": 0.9548611111111112
+    }
+  }
+}

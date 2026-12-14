@@ -31,6 +31,8 @@ A fresh B200 run reproduced all six prediction files byte for byte in 172 second
 python -B cetris_bio/paired_eval.py --adapter "$CHECKPOINT" --out "$RUN/paired"
 ```
 
+The [follow-up tests](../cetris_bio/extension/README.md) include a separate three-model vote, which reached 1,142 of 1,152 sign trials on 384 new labelings. The [two-sided study](../cetris_bio/boundary12/README.md) identifies a first failure at twelve leaves for one specific heuristic and [bounds its worst-case error](../cetris_bio/weighted/README.md).
+
 ## Scope and attribution
 
 Median ordering reached 372 of 384 and exact signed counting reached 384. The selected cases are median failures. Hybrid certification includes deterministic search and formatting. These synthetic tests do not evaluate biological inference. Built with [Halo](https://github.com/whitecircle/halo), [Nemotron](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16), [Transformers](https://github.com/huggingface/transformers) and [PEFT](https://github.com/huggingface/peft).

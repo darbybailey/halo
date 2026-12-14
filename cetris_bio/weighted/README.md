@@ -8,24 +8,25 @@ Consider two rooted full binary trees whose leaves correspond bijectively. A lay
 
 Define the following bidirectional rule. Enumerate all layouts on one side and assign ranks starting at zero. On the other side compare the two child blocks of each internal vertex by mean rank and by median rank. For an even block use the average of the two central ranks. If both statistics strictly prefer the same block first, follow that choice. Otherwise choose the cheaper orientation by exact inversion counting. Either choice is allowed when the costs tie. Repeat with the sides exchanged. Write $H$ for the smallest cost seen in either direction.
 
-A 51-leaf instance has $C=154$ and $H=174$. Its ratio $87/77$ exceeds $9/8$. A 9,640-leaf example has ratio $1196351/1038160$, or 1.152376 to six decimal places. Let $E_n$ be the largest $H-C$ over all such pairs with $n$ leaves. The limit $L=\lim_{n\to\infty} E_n/n^2$ exists. The certificates and the substitution argument below give
+A 51-leaf instance has $C=154$ and $H=174$. Its ratio $87/77$ exceeds $9/8$. A 18,388-leaf example has ratio $1456025/1263257$, or 1.152596 to six decimal places. Let $E_n$ be the largest $H-C$ over all such pairs with $n$ leaves. The limit $L=\lim_{n\to\infty} E_n/n^2$ exists. The certificates and the substitution argument below give
 
 $$
-\frac{1114755}{77647684}\le L\le\tfrac32-2\log 2.
+\frac{870485}{60244818}\le L\le\tfrac32-2\log 2.
 $$
 
 In particular, for every sufficiently large $n$ there is an example with **more than $n^2/70$ extra crossings**. The lower bounds describe worst cases. The exact limiting value and the supremal ratio are not determined here. We make no claim of priority or of external peer review.
 
 ## Finite certificates
 
-Each row in [bounds.json](bounds.json) gives two small trees on labels 0 through 11, twelve positive integer weights, the optimum and both directional minima. Interpret label $i$ as a block of $w_i$ matched leaves. Use the same rooted binary subtree inside its two copies. Shapes inside the blocks do not affect the values.
+Each row in [bounds.json](bounds.json) gives two small trees on $m$ labels starting at zero, one positive integer weight per label, the optimum and both directional minima. Interpret label $i$ as a block of $w_i$ matched leaves. Use the same rooted binary subtree inside its two copies. Shapes inside the blocks do not affect the values.
 
 | Example | Leaves | Exact | First direction | Second direction | Extra |
 |---|---:|---:|---:|---:|---:|
 | Short ratio | 51 | 154 | 174 | 174 | 20 |
 | Short additive | 56 | 319 | 351 | 351 | 32 |
-| Larger ratio | 9,640 | 4,152,640 | 4,785,404 | 4,785,404 | 632,764 |
-| Nested construction | 9,638 | 7,594,841 | 8,709,596 | 8,709,596 | 1,114,755 |
+| Nine blocks | 80 | 532 | 607 | 607 | 75 |
+| Larger ratio | 18,388 | 15,159,084 | 17,472,300 | 17,472,300 | 2,313,216 |
+| Nested construction | 16,980 | 23,550,245 | 27,032,185 | 27,032,185 | 3,481,940 |
 
 The short ratio example is given explicitly below. The weights follow numerical label order.
 
@@ -39,7 +40,7 @@ Every matched block is contiguous in every legal layout. An inversion between di
 
 The rank statistics must include every unit leaf. If block $i$ starts at rank $r_i$, it contributes $w_i(2r_i+w_i-1)/2$ to the rank sum. Medians are the central order statistics of the union of the occupied rank intervals, preserving the numerical distances across gaps without counting unoccupied ranks as members. A median of block midpoints with unit weight would in general give a different rule.
 
-Each pair of leaves is separated at exactly one vertex, its lowest common ancestor. With the opposite order fixed, each vertex alone controls the corresponding pair decisions. The two child orders cost $d$ and $ab-d$, where $a,b$ are the child sizes and $d$ counts cross-child pairs inverted in the printed order. The sum of the local minima gives the exact response. The sum of the rule's chosen costs gives its response. The verifier tries all 2,048 block orders on each fixed side.
+Each pair of leaves is separated at exactly one vertex, its lowest common ancestor. With the opposite order fixed, each vertex alone controls the corresponding pair decisions. The two child orders cost $d$ and $ab-d$, where $a,b$ are the child sizes and $d$ counts cross-child pairs inverted in the printed order. The sum of the local minima gives the exact response. The sum of the rule's chosen costs gives its response. The verifier tries all $2^{m-1}$ block orders on each fixed side.
 
 ## Substitution and the limiting gap
 
@@ -62,7 +63,7 @@ $$
 =\frac{g}{N^2-S}\left(1-\left(\frac{S}{N^2}\right)^d\right).
 $$
 
-For the 56-leaf example, $S=352$, so its limiting coefficient is $32/(56^2-352)=1/87$. For the 9,638-leaf example, $S=15243360$ and $g=1114755$. This gives $1114755/77647684>1/70$.
+For the 56-leaf example, $S=352$, so its limiting coefficient is $32/(56^2-352)=1/87$. For the 16,980-leaf example, $S=47341128$ and $g=3481940$. This gives $870485/60244818>1/70$.
 
 To prove convergence for every size, fix $k$ and uniformly expand an extremal $k$-leaf example by $\lfloor n/k\rfloor$. Add any remaining matched leaves one by one as new singleton siblings of the entire previous pair at the root. Their ranks are at an extreme. They can contribute zero crossings, and the rule always places each on the matching side. All old ranks change by at most a common translation at each addition. Thus
 
@@ -125,6 +126,20 @@ $$
 
 The logarithm is natural. The factor is approximately 0.113705639. This supplies boundedness in the convergence argument. Since uniform expansion and singleton extension preserve $H/C$ for positive optimum, the maximum ratio at size $n$ likewise converges to its supremum.
 
+### How close can one decision get?
+
+At one vertex the function $f$ is sharp in the limit. Fix $0<x<1$ and choose $0<q<f(x)$ rational. Use child sizes $a,b$ of equal size, with $s/n$ approaching $x$. In increasing order list the first fraction $q$ of $B$, the first fraction $p$ of $A$, all outsiders, the remaining $B$, and then the remaining $A$. Choose rational $p$ just above $1/2$ and take common multiples for the sizes.
+
+Both medians prefer $A$ first, while $c=p(1-q)$ and $\delta=1-2p(1-q)$. As $p$ decreases to $1/2$, $\delta$ tends to $q$. The mean of $B$ minus the mean of $A$, divided by $n$, approaches
+
+$$
+-xq/2+(1-x)(1/2-q)=\big[1-x-(2-x)q\big]/2>0.
+$$
+
+Thus for sufficiently close parameters the strict mean decision is also wrong. Letting $q$ increase to $f(x)$ proves sharpness for the local excess divided by $ab$. Any such arrangement is realizable at a vertex for a fixed opposite order, by using two child subtrees and placing the other leaves outside that vertex.
+
+The tree sum envelope is separately sharp if only the child sizes are used. On the comb with splits $1$ versus $s-1$ for all $2\le s\le n$, dividing the envelope by $n^2$ gives a Riemann sum converging to $\int_0^1 t f(t)\,dt$. These two observations do not show simultaneous attainability. One opposite order would have to realize many bad decisions, and every competing order in both directions would still need to do badly.
+
 ### Directed searches and the ratio
 
 Write $D_1,D_2$ for the two directed minima. The supremum of $H/C$ for $C>0$ equals the supremum of $(D_1+D_2)/(2C)$. One inequality follows from minimum versus average. For the other, join a pair and its left-right exchange as siblings at new roots on the two sides, using separate leaf labels. Aligning the two copies costs zero at the root and the rule does so for any fixed order. Within each copy the outside ranks cause at most a translation. The joined pair has exact cost $2C$ and both directed costs $D_1+D_2$.
@@ -141,6 +156,6 @@ Use standard Python 3.10 or later with assertions enabled. No network, GPU, opti
 python3 -B verify.py
 ```
 
-[proof.py](proof.py) computes the two directional values with exact integer arithmetic, then independently checks the optimum by evaluating weighted disagreement on all 4,194,304 pairs of block orders per certificate. [expanded.py](expanded.py) checks the two smaller examples using individual matched leaves, reversing selected blocks internally and recomputing medians directly. [verify.py](verify.py) also checks the recurrence against its closed form for depths one through eight. The proof above covers all depths. The search that proposed these examples was heuristic. All numerical claims depend only on the displayed definitions and the finite certificates.
+[proof.py](proof.py) computes the two directional values with exact integer arithmetic, then independently checks the optimum by evaluating weighted disagreement on all $4^{m-1}$ pairs of block orders per certificate. [expanded.py](expanded.py) checks all three smaller examples using individual matched leaves, reversing selected blocks internally and recomputing medians directly. [verify.py](verify.py) also checks the recurrence against its closed form for depths one through eight. The proof above covers all depths. The search that proposed these examples was heuristic. All numerical claims depend only on the displayed definitions and the finite certificates.
 
 [upper.py](upper.py) checks the prefix and mean identities on every ordered pair of nonempty disjoint rank subsets with strictly increasing medians through 12 ranks. It also checks the moment coefficients through degree 99, the shape envelope through 46 leaves and the stated numerical value of the analytic upper bound. These finite checks complement the proof.

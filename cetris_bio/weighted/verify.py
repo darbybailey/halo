@@ -34,8 +34,9 @@ def main():
         print(q['name'],n,'leaves, optimum',q['opt'],'rule',q['lr'],q['rl'],'ratio',ratio,'limit coefficient',bound,flush=True)
         if n<=110 and '--skip-expanded' not in sys.argv:check(q)
     assert max(ratios)>Q(115,100) and max(limits)>Q(1,70)
-    from upper import local,global_check
+    from upper import local,global_check,limits
     local(12)
     global_check()
+    limits()
     print('PASS. The finite certificates and all checked recurrence identities agree.')
 if __name__=='__main__':main()

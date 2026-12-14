@@ -103,6 +103,7 @@ finetune:
 partner:
   used: Modal ran the Halo LoRA fit and development evaluation in one B200 worker (502 seconds), then the paired test and diagnostics
     in another (559 seconds).
+    A separate audit used 83 completed B200 calls totaling 33,217 worker-seconds and four interrupted calls.
   url: ''
   video: ''
 final_review: false
@@ -115,6 +116,11 @@ builds_on:
 writeup: ''
 artifacts:
 - cetris_bio/reports
+- cetris_bio/reproduction
+- cetris_bio/atlas98
+- cetris_bio/extension
+- cetris_bio/boundary12
+- cetris_bio/weighted
 agents:
 - name: ChatGPT / Codex
   model: GPT-6

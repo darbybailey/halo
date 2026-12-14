@@ -8,10 +8,10 @@ Consider two rooted full binary trees whose leaves correspond bijectively. A lay
 
 Define the following bidirectional rule. Enumerate all layouts on one side and assign ranks starting at zero. On the other side compare the two child blocks of each internal vertex by mean rank and by median rank. For an even block use the average of the two central ranks. If both statistics strictly prefer the same block first, follow that choice. Otherwise choose the cheaper orientation by exact inversion counting. Either choice is allowed when the costs tie. Repeat with the sides exchanged. Write $H$ for the smallest cost seen in either direction.
 
-A 51-leaf instance has $C=154$ and $H=174$. Its ratio $87/77$ exceeds $9/8$. A 18,388-leaf example has ratio $1456025/1263257$, or 1.152596 to six decimal places. Let $E_n$ be the largest $H-C$ over all such pairs with $n$ leaves. The limit $L=\lim_{n\to\infty} E_n/n^2$ exists. The certificates and the substitution argument below give
+A 51-leaf instance has $C=154$ and $H=174$. Its ratio $87/77$ exceeds $9/8$. A 16,250-leaf example has ratio $21979/19069$, or 1.152604 to six decimal places. Let $E_n$ be the largest $H-C$ over all such pairs with $n$ leaves. The limit $L=\lim_{n\to\infty} E_n/n^2$ exists. The certificates and the substitution argument below give
 
 $$
-\frac{870485}{60244818}\le L\le\tfrac32-2\log 2.
+\frac{1912568}{132363339}\le L\le\tfrac32-2\log 2.
 $$
 
 In particular, for every sufficiently large $n$ there is an example with **more than $n^2/70$ extra crossings**. The lower bounds describe worst cases. The exact limiting value and the supremal ratio are not determined here. We make no claim of priority or of external peer review.
@@ -25,8 +25,9 @@ Each row in [bounds.json](bounds.json) gives two small trees on $m$ labels start
 | Short ratio | 51 | 154 | 174 | 174 | 20 |
 | Short additive | 56 | 319 | 351 | 351 | 32 |
 | Nine blocks | 80 | 532 | 607 | 607 | 75 |
-| Larger ratio | 18,388 | 15,159,084 | 17,472,300 | 17,472,300 | 2,313,216 |
-| Nested construction | 16,980 | 23,550,245 | 27,032,185 | 27,032,185 | 3,481,940 |
+| Ten blocks | 93 | 282 | 324 | 324 | 42 |
+| Larger ratio | 16,250 | 6,254,632 | 7,209,112 | 7,209,112 | 954,480 |
+| Nested construction | 17,797 | 25,871,265 | 29,696,401 | 29,696,401 | 3,825,136 |
 
 The short ratio example is given explicitly below. The weights follow numerical label order.
 
@@ -63,7 +64,7 @@ $$
 =\frac{g}{N^2-S}\left(1-\left(\frac{S}{N^2}\right)^d\right).
 $$
 
-For the 56-leaf example, $S=352$, so its limiting coefficient is $32/(56^2-352)=1/87$. For the 16,980-leaf example, $S=47341128$ and $g=3481940$. This gives $870485/60244818>1/70$.
+For the 56-leaf example, $S=352$, so its limiting coefficient is $32/(56^2-352)=1/87$. For the 17,797-leaf example, $S=52006531$ and $g=3825136$. This gives $1912568/132363339>1/70$.
 
 To prove convergence for every size, fix $k$ and uniformly expand an extremal $k$-leaf example by $\lfloor n/k\rfloor$. Add any remaining matched leaves one by one as new singleton siblings of the entire previous pair at the root. Their ranks are at an extreme. They can contribute zero crossings, and the rule always places each on the matching side. All old ranks change by at most a common translation at each addition. Thus
 
@@ -144,6 +145,17 @@ The tree sum envelope is separately sharp if only the child sizes are used. On t
 
 Write $D_1,D_2$ for the two directed minima. The supremum of $H/C$ for $C>0$ equals the supremum of $(D_1+D_2)/(2C)$. One inequality follows from minimum versus average. For the other, join a pair and its left-right exchange as siblings at new roots on the two sides, using separate leaf labels. Aligning the two copies costs zero at the root and the rule does so for any fixed order. Within each copy the outside ranks cause at most a translation. The joined pair has exact cost $2C$ and both directed costs $D_1+D_2$.
 
+### What the second direction can repair
+
+The [two directional examples](directional.json) illustrate why the minimum over directions matters. Here $D_1$ enumerates every order on the left and applies the rule on the right, while $D_2$ reverses those roles.
+
+| Leaves | Exact | $D_1$ | $D_2$ | $D_1-C$ |
+|---|---:|---:|---:|---:|
+| 9,591 | 5,444,172 | 6,732,882 | 5,444,172 | 1,288,710 |
+| 9,567 | 6,600,247 | 8,103,679 | 6,600,247 | 1,503,432 |
+
+The first example has $D_1/C=41561/33606$, a loss above 23.67%. In the second example, the substitution formula for $D_1-C$ gives a limiting coefficient of $375858/18496175>1/50$. Uniform expansion and padding again extend this to all sufficiently large sizes. In both examples $D_2=C$ at every depth, so neither gives any positive lower bound for $H-C$. This separates a failure from searching just one direction from a failure that survives both searches.
+
 ## Related work and scope
 
 Venkatachalam, Apple, St. John and Gusfield study fixed-side optimization and other tanglegram algorithms in [Untangling tanglegrams](https://doi.org/10.1109/TCBB.2010.57). Theorem 7 in their [earlier manuscript](https://stjohn.github.io/research/isbra-tanglegrams-revised.pdf) uses repeated leaf replacement to exhibit quadratic error for a seesaw method. The result here concerns exhaustive fixed-side enumeration combined with the stated strict agreement and fallback rule. The median convention and the two directions matter. The [extremal crossing number problem](https://doi.org/10.37236/12194) maximizes the optimum itself. Our quantity measures excess over that optimum.
@@ -156,6 +168,6 @@ Use standard Python 3.10 or later with assertions enabled. No network, GPU, opti
 python3 -B verify.py
 ```
 
-[proof.py](proof.py) computes the two directional values with exact integer arithmetic, then independently checks the optimum by evaluating weighted disagreement on all $4^{m-1}$ pairs of block orders per certificate. [expanded.py](expanded.py) checks all three smaller examples using individual matched leaves, reversing selected blocks internally and recomputing medians directly. [verify.py](verify.py) also checks the recurrence against its closed form for depths one through eight. The proof above covers all depths. The search that proposed these examples was heuristic. All numerical claims depend only on the displayed definitions and the finite certificates.
+[proof.py](proof.py) computes the two directional values with exact integer arithmetic, then independently checks the optimum by evaluating weighted disagreement on all $4^{m-1}$ pairs of block orders per certificate. [expanded.py](expanded.py) checks all four smaller examples using individual matched leaves, reversing selected blocks internally and recomputing medians directly. [verify.py](verify.py) also checks the recurrence against its closed form for depths one through eight. The proof above covers all depths. The search that proposed these examples was heuristic. All numerical claims depend only on the displayed definitions and the finite certificates.
 
 [upper.py](upper.py) checks the prefix and mean identities on every ordered pair of nonempty disjoint rank subsets with strictly increasing medians through 12 ranks. It also checks the moment coefficients through degree 99, the shape envelope through 46 leaves and the stated numerical value of the analytic upper bound. These finite checks complement the proof.

@@ -34,6 +34,19 @@ def main():
         print(q['name'],n,'leaves, optimum',q['opt'],'rule',q['lr'],q['rl'],'ratio',ratio,'limit coefficient',bound,flush=True)
         if n<=110 and '--skip-expanded' not in sys.argv:check(q)
     assert max(ratios)>Q(115,100) and max(limits)>Q(1,70)
+    assert max(ratios)==Q(21979,19069) and max(limits)==Q(1912568,132363339)
+    directed=json.loads((here/'directional.json').read_text())
+    assert len(directed)==2
+    for q in directed:
+        r=verify(q,True)
+        assert r['gap']==0 and q['lr']>q['opt']==q['rl']
+        n=r['n'];s=sum(x*x for x in q['weights'])
+        gain=q['lr']-q['opt']
+        f=Q(gain,n*n-s)
+        ratio=Q(q['lr'],q['opt'])
+        if q['name']=='directed ratio':assert ratio==Q(41561,33606)>Q(12367,10000)
+        else:assert q['name']=='directed additive' and f==Q(375858,18496175)>Q(1,50)
+        print(q['name'],n,'leaves, ratio',ratio,'coefficient',f,'both directions together recover optimum',flush=True)
     from upper import local,global_check,limits
     local(12)
     global_check()

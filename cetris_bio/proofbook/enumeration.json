@@ -1,0 +1,182 @@
+[
+  {
+    "n": 3,
+    "left_orders_mod_reversal": 2,
+    "minimum": 0,
+    "minimizers": 2
+  },
+  {
+    "n": 4,
+    "left_orders_mod_reversal": 4,
+    "minimum": 1,
+    "minimizers": 4
+  },
+  {
+    "n": 5,
+    "left_orders_mod_reversal": 8,
+    "minimum": 2,
+    "minimizers": 8
+  },
+  {
+    "n": 6,
+    "left_orders_mod_reversal": 16,
+    "minimum": 4,
+    "minimizers": 16
+  },
+  {
+    "n": 7,
+    "left_orders_mod_reversal": 32,
+    "minimum": 5,
+    "minimizers": 12
+  },
+  {
+    "n": 8,
+    "left_orders_mod_reversal": 64,
+    "minimum": 9,
+    "minimizers": 32
+  },
+  {
+    "n": 9,
+    "left_orders_mod_reversal": 128,
+    "minimum": 11,
+    "minimizers": 16
+  },
+  {
+    "n": 10,
+    "left_orders_mod_reversal": 256,
+    "minimum": 15,
+    "minimizers": 128
+  },
+  {
+    "n": 11,
+    "left_orders_mod_reversal": 512,
+    "minimum": 18,
+    "minimizers": 96
+  },
+  {
+    "n": 12,
+    "left_orders_mod_reversal": 1024,
+    "minimum": 24,
+    "minimizers": 160
+  },
+  {
+    "n": 13,
+    "left_orders_mod_reversal": 2048,
+    "minimum": 27,
+    "minimizers": 136
+  },
+  {
+    "n": 14,
+    "left_orders_mod_reversal": 4096,
+    "minimum": 34,
+    "minimizers": 384
+  },
+  {
+    "n": 15,
+    "left_orders_mod_reversal": 8192,
+    "minimum": 39,
+    "minimizers": 64
+  },
+  {
+    "n": 16,
+    "left_orders_mod_reversal": 16384,
+    "minimum": 48,
+    "minimizers": 1024
+  },
+  {
+    "n": 17,
+    "left_orders_mod_reversal": 32768,
+    "minimum": 52,
+    "minimizers": 1952
+  },
+  {
+    "n": 18,
+    "left_orders_mod_reversal": 65536,
+    "minimum": 62,
+    "minimizers": 6144
+  },
+  {
+    "n": 19,
+    "left_orders_mod_reversal": 131072,
+    "minimum": 67,
+    "minimizers": 4608
+  },
+  {
+    "n": 20,
+    "left_orders_mod_reversal": 262144,
+    "minimum": 78,
+    "minimizers": 3072
+  },
+  {
+    "n": 21,
+    "left_orders_mod_reversal": 524288,
+    "minimum": 85,
+    "minimizers": 2816
+  },
+  {
+    "n": 22,
+    "left_orders_mod_reversal": 1048576,
+    "minimum": 95,
+    "minimizers": 15872
+  },
+  {
+    "n": 23,
+    "left_orders_mod_reversal": 2097152,
+    "minimum": 102,
+    "minimizers": 12352
+  },
+  {
+    "n": 24,
+    "left_orders_mod_reversal": 4194304,
+    "minimum": 118,
+    "minimizers": 32768
+  },
+  {
+    "n": 25,
+    "left_orders_mod_reversal": 8388608,
+    "minimum": 126,
+    "minimizers": 9216
+  },
+  {
+    "n": 26,
+    "left_orders_mod_reversal": 16777216,
+    "minimum": 137,
+    "minimizers": 23040
+  },
+  {
+    "n": 27,
+    "left_orders_mod_reversal": 33554432,
+    "minimum": 150,
+    "minimizers": 57344
+  },
+  {
+    "n": 28,
+    "left_orders_mod_reversal": 67108864,
+    "minimum": 163,
+    "minimizers": 63488
+  },
+  {
+    "n": 29,
+    "left_orders_mod_reversal": 134217728,
+    "minimum": 172,
+    "minimizers": 97792
+  },
+  {
+    "n": 30,
+    "left_orders_mod_reversal": 268435456,
+    "minimum": 189,
+    "minimizers": 86016
+  },
+  {
+    "n": 31,
+    "left_orders_mod_reversal": 536870912,
+    "minimum": 199,
+    "minimizers": 104704
+  },
+  {
+    "n": 32,
+    "left_orders_mod_reversal": 1073741824,
+    "minimum": 220,
+    "minimizers": 262144
+  }
+]

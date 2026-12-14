@@ -1,0 +1,13 @@
+repeats 4 of 8
+layer 1x1 1 1 1 1 1 1 1 1
+layer 2x1 8 8 8 8 6 6 6 6
+layer 2x2 8 8 5 5 5 3 3 3
+layer 3x2 11 11 11 11 6 6 6 6
+layer 4x2 20 20 20 20 3 3 3 3
+layer 4x3 4 4 3 3 3 1 1 0
+states 52 memo 489 splits 4576 hits 0 CPU 0.021864
+early 24 possible 22 skips 0 pruned 2682
+profiles 782 combinations 128 pairs 0 discarded 0 2 0 0 kept 0
+signatures 31 primary 0 finals 0
+greedy 0 exact 0
+n=16 cutoff=22 exceptions=0 upper=48

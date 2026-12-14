@@ -1,0 +1,8 @@
+repeats 0 of 0
+layer 1x1 1 1 0 0 0 0 0 0
+states 1 memo 3 splits 4 hits 0 CPU 0.020895
+early 0 possible 0 skips 0 pruned 0
+profiles 0 combinations 0 pairs 0 discarded 0 0 0 0 kept 0
+signatures 1 primary 0 finals 0
+greedy 0 exact 0
+n=4 cutoff=2 exceptions=0 upper=1

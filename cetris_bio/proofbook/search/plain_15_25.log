@@ -1,0 +1,18 @@
+repeats 0 of 0
+layer 1x1 1 1 1 1 1 1 1 1
+layer 2x1 7 7 7 7 7 7 7 7
+layer 2x2 49 49 48 48 48 35 35 35
+layer 2x3 65 65 23 23 23 15 15 15
+layer 3x2 77 77 77 77 27 19 19 19
+layer 3x3 133 133 101 101 73 58 58 22
+layer 3x4 29 29 12 12 12 9 9 4
+layer 3x5 24 24 16 16 16 14 14 6
+layer 4x2 3 3 3 3 0 0 0 0
+layer 4x3 31 31 31 31 12 9 9 4
+layer 5x3 24 24 24 24 16 14 14 6
+states 443 memo 553 splits 6239 hits 0 CPU 0.020289
+early 98 possible 82 skips 0 pruned 967
+profiles 354 combinations 1028 pairs 6 discarded 0 24 12 0 kept 6
+signatures 59 primary 2 finals 0
+greedy 15 exact 1
+n=15 cutoff=25 exceptions=0 upper=39

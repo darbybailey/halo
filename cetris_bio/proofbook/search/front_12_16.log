@@ -1,0 +1,15 @@
+repeats 3 of 12
+layer 1x1 1 1 1 1 1 1 1 1
+layer 2x1 6 6 6 6 5 5 5 5
+layer 2x2 5 5 5 5 5 3 3 3
+layer 3x2 8 8 8 8 5 5 5 5
+layer 3x3 2 2 0 0 0 0 0 0
+layer 4x2 8 8 8 8 4 4 4 2
+layer 5x2 6 6 6 6 1 1 1 1
+layer 6x2 3 3 3 3 0 0 0 0
+states 39 memo 434 splits 2434 hits 0 CPU 0.023486
+early 9 possible 8 skips 0 pruned 494
+profiles 275 combinations 124 pairs 8 discarded 0 1 0 0 kept 8
+signatures 26 primary 2 finals 0
+greedy 0 exact 0
+n=12 cutoff=16 exceptions=0 upper=24

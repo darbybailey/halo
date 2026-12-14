@@ -1,0 +1,24 @@
+repeats 739 of 3826
+layer 1x1 1 1 1 1 1 1 1 1
+layer 2x1 11 11 11 11 11 11 11 11
+layer 2x2 58 58 58 58 58 53 53 53
+layer 3x2 336 336 336 336 142 99 99 99
+layer 3x3 328 328 215 215 215 160 160 128
+layer 3x4 578 578 366 366 366 332 332 232
+layer 3x5 111 111 68 68 68 66 66 23
+layer 4x2 220 220 220 220 37 35 35 35
+layer 4x3 165 165 123 123 101 46 46 39
+layer 4x4 1384 1384 1330 1330 631 583 583 361
+layer 4x5 71 71 54 54 54 53 53 19
+layer 5x2 33 33 33 33 2 2 2 2
+layer 5x3 1 1 1 1 1 0 0 0
+layer 5x4 638 638 638 638 210 205 205 96
+layer 5x5 83 83 49 49 49 49 49 4
+layer 6x2 6 6 6 6 0 0 0 0
+layer 6x4 17 17 17 17 7 7 7 2
+states 4041 memo 4937 splits 134789 hits 0 CPU 0.040198
+early 741 possible 272 skips 0 pruned 22325
+profiles 5819 combinations 13757 pairs 0 discarded 2 371 4 0 kept 0
+signatures 428 primary 0 finals 0
+greedy 366 exact 202
+n=22 cutoff=39 exceptions=0 upper=95

@@ -1,0 +1,11 @@
+repeats 0 of 0
+layer 1x1 1 1 1 1 1 1 1 1
+layer 2x1 1 1 1 1 1 1 1 1
+layer 2x2 1 1 1 1 1 1 1 1
+layer 3x2 1 1 1 1 0 0 0 0
+states 4 memo 37 splits 124 hits 0 CPU 0.021929
+early 4 possible 4 skips 0 pruned 36
+profiles 29 combinations 9 pairs 1 discarded 0 0 0 0 kept 1
+signatures 3 primary 1 finals 0
+greedy 0 exact 0
+n=8 cutoff=8 exceptions=0 upper=9

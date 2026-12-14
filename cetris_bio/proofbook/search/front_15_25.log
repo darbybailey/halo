@@ -1,0 +1,16 @@
+repeats 9 of 43
+layer 1x1 1 1 1 1 1 1 1 1
+layer 2x1 7 7 7 7 7 7 7 7
+layer 2x2 29 29 28 28 28 20 20 20
+layer 3x2 77 77 77 77 27 19 19 19
+layer 3x3 70 70 38 38 38 30 30 12
+layer 3x4 10 10 6 6 6 5 5 1
+layer 3x5 12 12 8 8 8 7 7 3
+layer 4x2 3 3 3 3 0 0 0 0
+layer 4x3 12 12 12 12 3 1 1 1
+states 221 memo 553 splits 6239 hits 0 CPU 0.019872
+early 58 possible 51 skips 0 pruned 926
+profiles 312 combinations 389 pairs 2 discarded 0 8 5 0 kept 2
+signatures 59 primary 1 finals 0
+greedy 3 exact 1
+n=15 cutoff=25 exceptions=0 upper=39

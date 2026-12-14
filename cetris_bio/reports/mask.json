@@ -1,0 +1,7 @@
+{
+  "max_prompt_tokens": 232,
+  "max_train_tokens": 254,
+  "min_supervised_tokens": 8,
+  "rows": 2304,
+  "tokenizer": "69dd0ee3deaa0ed714142b9c5420148c49dd24ea227b001aa5f7b796bba83265"
+}

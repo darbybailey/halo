@@ -1,0 +1,122 @@
+{
+  "data": {
+    "dev": {
+      "rows": 256,
+      "shapes": 12,
+      "unique_payloads": 256
+    },
+    "stress": {
+      "rows": 192,
+      "shapes": 13,
+      "unique_payloads": 192
+    },
+    "test": {
+      "rows": 768,
+      "shapes": 20,
+      "unique_payloads": 768
+    },
+    "train": {
+      "rows": 2048,
+      "shapes": 54,
+      "unique_payloads": 2046
+    }
+  },
+  "scores": {
+    "base-free-42.jsonl": {
+      "comparison": {
+        "items": 384,
+        "optimal": 27,
+        "valid": 228
+      },
+      "rank": {
+        "items": 384,
+        "optimal": 11,
+        "valid": 380
+      }
+    },
+    "base-mask-42.jsonl": {
+      "comparison": {
+        "items": 384,
+        "optimal": 39,
+        "valid": 384
+      },
+      "rank": {
+        "items": 384,
+        "optimal": 17,
+        "valid": 384
+      }
+    },
+    "base-mask-43.jsonl": {
+      "comparison": {
+        "items": 384,
+        "optimal": 34,
+        "valid": 384
+      },
+      "rank": {
+        "items": 384,
+        "optimal": 12,
+        "valid": 384
+      }
+    },
+    "base-mask-44.jsonl": {
+      "comparison": {
+        "items": 384,
+        "optimal": 25,
+        "valid": 384
+      },
+      "rank": {
+        "items": 384,
+        "optimal": 12,
+        "valid": 384
+      }
+    },
+    "orient14-free-42.jsonl": {
+      "comparison": {
+        "items": 384,
+        "optimal": 354,
+        "valid": 383
+      },
+      "rank": {
+        "items": 384,
+        "optimal": 317,
+        "valid": 384
+      }
+    },
+    "orient14-mask-42.jsonl": {
+      "comparison": {
+        "items": 384,
+        "optimal": 356,
+        "valid": 384
+      },
+      "rank": {
+        "items": 384,
+        "optimal": 316,
+        "valid": 384
+      }
+    },
+    "orient14-mask-43.jsonl": {
+      "comparison": {
+        "items": 384,
+        "optimal": 357,
+        "valid": 384
+      },
+      "rank": {
+        "items": 384,
+        "optimal": 320,
+        "valid": 384
+      }
+    },
+    "orient14-mask-44.jsonl": {
+      "comparison": {
+        "items": 384,
+        "optimal": 354,
+        "valid": 384
+      },
+      "rank": {
+        "items": 384,
+        "optimal": 322,
+        "valid": 384
+      }
+    }
+  }
+}

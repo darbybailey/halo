@@ -1,0 +1,23 @@
+{
+  "track": "ft-nemotron",
+  "base": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "max_new_tokens": 1024,
+  "eval": {
+    "temperature": 0.2,
+    "top_p": 0.95
+  },
+  "rollout": {
+    "temperature": 0.85,
+    "top_p": 0.95,
+    "group_size": 8
+  },
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "enable_thinking": true,
+  "batch": 16,
+  "max_prompt_tokens": 2048,
+  "vllm_max_num_seqs": 64
+}

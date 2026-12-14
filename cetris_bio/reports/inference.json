@@ -1,0 +1,63 @@
+{
+  "adapter_sha256": "f8b098ae11625d3c9e28db0452897442ba79c5eb2aa0ec82fc9f9eb8b3703367",
+  "control_sha256": "fbd5bdfb70c97253018b4e10ebd1500e321321f6a0ab91607f8c69c93ef14b83",
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "peft": "0.22.0",
+  "prompt_sha256": "54b2d74097e410450aed2828efdf762b54271a84601411024c8a71cbd9bdb405",
+  "revision": null,
+  "runs": {
+    "base-control-42.jsonl": {
+      "batch": 16,
+      "rows": 128,
+      "seconds": 1.935,
+      "sha256": "53bece96c80da7538fb61e77a3cf82ec8c0756fc39132a874408cea938efd44f"
+    },
+    "base-free-42.jsonl": {
+      "batch": 16,
+      "rows": 256,
+      "seconds": 10.688,
+      "sha256": "8355a2b978b14b08706454df0de93f83ceb94bf955a42093fc4843de45ba6602"
+    },
+    "base-mask-42.jsonl": {
+      "batch": 16,
+      "rows": 256,
+      "seconds": 12.07,
+      "sha256": "dbaf933ad91430b89e979b088a7ae943049c48767229ef48552c804deed84b00"
+    },
+    "orient14-control-42.jsonl": {
+      "batch": 16,
+      "rows": 128,
+      "seconds": 2.136,
+      "sha256": "0c46a8a73c045f7216a436c16b77d194d57a5fca16f2738f96238d003ceb0ba2"
+    },
+    "orient14-free-42.jsonl": {
+      "batch": 16,
+      "rows": 256,
+      "seconds": 5.586,
+      "sha256": "b2e5109d0faf22c76de8b33a129033a22cd50dc8a35857594fe315fb8455f86a"
+    },
+    "orient14-mask-42.jsonl": {
+      "batch": 16,
+      "rows": 256,
+      "seconds": 5.078,
+      "sha256": "9a0a1723f7b36c23e76002e55a8140460d4bf67f019af41e25ef9e40cca4d3d6"
+    }
+  },
+  "temperature": 0.2,
+  "thinking": false,
+  "tokenizer": "69dd0ee3deaa0ed714142b9c5420148c49dd24ea227b001aa5f7b796bba83265",
+  "tokens": [
+    [
+      1075,
+      1070
+    ],
+    [
+      1550,
+      1439
+    ]
+  ],
+  "top_k": 0,
+  "top_p": 1.0,
+  "torch": "2.11.0+cu130",
+  "transformers": "5.24.1"
+}

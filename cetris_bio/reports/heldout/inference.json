@@ -1,0 +1,191 @@
+{
+  "adapter_sha256": "f8b098ae11625d3c9e28db0452897442ba79c5eb2aa0ec82fc9f9eb8b3703367",
+  "input_digests": {
+    "adapter": "f8b098ae11625d3c9e28db0452897442ba79c5eb2aa0ec82fc9f9eb8b3703367",
+    "prompts": {
+      "control": "fbd5bdfb70c97253018b4e10ebd1500e321321f6a0ab91607f8c69c93ef14b83",
+      "joint": "2d0dcc304536df38f51cde3d41b34d0c9dcab87c5d22a5c77f2e4b843bb67b64",
+      "stress": "ec898520534c89802042972a9245f45c992097fdda0d3479bb290075b15f23d0",
+      "test": "052c98b676e2f181f21d4efd9f60d3fb14c55a36bfde291c547c0362ac4fbd18"
+    }
+  },
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "peft": "0.22.0",
+  "prompt_sha256": "052c98b676e2f181f21d4efd9f60d3fb14c55a36bfde291c547c0362ac4fbd18",
+  "revision": null,
+  "runs": {
+    "base-control-42.jsonl": {
+      "batch": 16,
+      "rows": 128,
+      "seconds": 2.453,
+      "sha256": "53bece96c80da7538fb61e77a3cf82ec8c0756fc39132a874408cea938efd44f"
+    },
+    "base-control-43.jsonl": {
+      "batch": 16,
+      "rows": 128,
+      "seconds": 1.607,
+      "sha256": "6f1c6799ea7dd6ad1ca43f8163b5cbd3e00ba610e2eff717e732e3917a52f68e"
+    },
+    "base-control-44.jsonl": {
+      "batch": 16,
+      "rows": 128,
+      "seconds": 1.757,
+      "sha256": "bdf83170dbe779943496f4dd5dbdd6f20708e8393285fda8ae03c3901c40365f"
+    },
+    "base-free-42.jsonl": {
+      "batch": 16,
+      "rows": 768,
+      "seconds": 34.084,
+      "sha256": "34be68346b9e3c1242110d23dfaa789f7afa914eb2754f68324462beabdd39a5"
+    },
+    "base-mask-42.jsonl": {
+      "batch": 16,
+      "rows": 768,
+      "seconds": 38.368,
+      "sha256": "72fb165a71b215161b9dd53eb68ed00d2ff094a586cad278c168327e4e27b1e3"
+    },
+    "base-mask-43.jsonl": {
+      "batch": 16,
+      "rows": 768,
+      "seconds": 15.525,
+      "sha256": "7b55364ef4a4819077aac39235feb690d53dbf4377c98d559425c884e6d67818"
+    },
+    "base-mask-44.jsonl": {
+      "batch": 16,
+      "rows": 768,
+      "seconds": 15.819,
+      "sha256": "878cb4395c019917d1417e491efcd2837b32db33bb4721b0e902b8d11716edd8"
+    },
+    "base-stress-42.jsonl": {
+      "batch": 16,
+      "rows": 192,
+      "seconds": 4.389,
+      "sha256": "00e00276f6051f12756928d6cbd28cb0ab16d451ab4ca7ebc1651e7b36fb1df4"
+    },
+    "base-stress-43.jsonl": {
+      "batch": 16,
+      "rows": 192,
+      "seconds": 4.519,
+      "sha256": "85e8a021eea900bf0b5c24dd2acfbb49e0470d2f3d8dc7b9f3244a38ad06c2d8"
+    },
+    "base-stress-44.jsonl": {
+      "batch": 16,
+      "rows": 192,
+      "seconds": 4.603,
+      "sha256": "d4272a31c5e8d9ad03e96b0ad12be35cdf57c18f1eaf53c6abbf737733733078"
+    },
+    "base-sweep-42.jsonl": {
+      "batch": 16,
+      "rows": 1920,
+      "seconds": 44.746,
+      "sha256": "d393df9ae17a1bb02f74b4f959c16e181f9af035b8c19fdf7d7116d06efe9516"
+    },
+    "base-sweep-43.jsonl": {
+      "batch": 16,
+      "rows": 1920,
+      "seconds": 40.731,
+      "sha256": "33536bbff2d5a2824cabd49b1f63059c0659f279f4f61f7e013ef65417c094bb"
+    },
+    "base-sweep-44.jsonl": {
+      "batch": 16,
+      "rows": 1920,
+      "seconds": 41.355,
+      "sha256": "1c6b23dc99d463c20514df05d0d9338a297b7cf317f8211ac1a769a76a96d45d"
+    },
+    "orient14-control-42.jsonl": {
+      "batch": 16,
+      "rows": 128,
+      "seconds": 2.67,
+      "sha256": "0c46a8a73c045f7216a436c16b77d194d57a5fca16f2738f96238d003ceb0ba2"
+    },
+    "orient14-control-43.jsonl": {
+      "batch": 16,
+      "rows": 128,
+      "seconds": 2.559,
+      "sha256": "cee9508fae4e6f6f2fe98bc8e50ef17d09e01ed06da77b5c31f45c6d8dec4f4f"
+    },
+    "orient14-control-44.jsonl": {
+      "batch": 16,
+      "rows": 128,
+      "seconds": 5.032,
+      "sha256": "e94fdd7dd7f72c35b00339bac6a08213603d24f20dce08929cad155aaad325e7"
+    },
+    "orient14-free-42.jsonl": {
+      "batch": 16,
+      "rows": 768,
+      "seconds": 20.008,
+      "sha256": "82a0106c701ae7fb85d1183e99d7cd530ca14c4c312b60e508bfcafd38c2c01b"
+    },
+    "orient14-mask-42.jsonl": {
+      "batch": 16,
+      "rows": 768,
+      "seconds": 18.784,
+      "sha256": "945df0d492670dd60cd1673867726c97d722d1b851eb616623cc271b4128d934"
+    },
+    "orient14-mask-43.jsonl": {
+      "batch": 16,
+      "rows": 768,
+      "seconds": 18.107,
+      "sha256": "992468538b93774803138490d4c3c6b17cdbf4b4ac5d2a6128dd7830bdae3637"
+    },
+    "orient14-mask-44.jsonl": {
+      "batch": 16,
+      "rows": 768,
+      "seconds": 18.072,
+      "sha256": "41a00d2fe8a3b02a528f5f8b7696928229def9f809c38f1198b5b93c2b485a27"
+    },
+    "orient14-stress-42.jsonl": {
+      "batch": 16,
+      "rows": 192,
+      "seconds": 4.971,
+      "sha256": "20f132fc447a68130cc73bdbe6e33560ec3c3db48292a36efbbc36a11f7d9577"
+    },
+    "orient14-stress-43.jsonl": {
+      "batch": 16,
+      "rows": 192,
+      "seconds": 5.061,
+      "sha256": "f1c5873e0859c227f8cd6354fa8b12fd2f4f77faec850012ac8fb00e1a5b6e78"
+    },
+    "orient14-stress-44.jsonl": {
+      "batch": 16,
+      "rows": 192,
+      "seconds": 5.232,
+      "sha256": "07000b24b0bd2f58f68a7e489ca9e8a793b6ea72dc7b529907b325a09005cf7a"
+    },
+    "orient14-sweep-42.jsonl": {
+      "batch": 16,
+      "rows": 1920,
+      "seconds": 47.392,
+      "sha256": "70dfd0b0d98a95fff9932f27a5bdfffea0f7930f1a532694b5f6ba57cfb8b079"
+    },
+    "orient14-sweep-43.jsonl": {
+      "batch": 16,
+      "rows": 1920,
+      "seconds": 46.861,
+      "sha256": "0e120c1c6f61c96168d6166c9166ffa5c76297949fdc5e28affd97763f0f99f5"
+    },
+    "orient14-sweep-44.jsonl": {
+      "batch": 16,
+      "rows": 1920,
+      "seconds": 47.549,
+      "sha256": "3910e3a7d866e88341a3a09878f99554a7f29dc89da79d2cfa17055629f2399e"
+    }
+  },
+  "temperature": 0.2,
+  "thinking": false,
+  "tokenizer": "69dd0ee3deaa0ed714142b9c5420148c49dd24ea227b001aa5f7b796bba83265",
+  "tokens": [
+    [
+      1075,
+      1070
+    ],
+    [
+      1550,
+      1439
+    ]
+  ],
+  "top_k": 0,
+  "top_p": 1.0,
+  "torch": "2.11.0+cu130",
+  "transformers": "5.24.1"
+}

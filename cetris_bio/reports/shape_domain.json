@@ -1,0 +1,180 @@
+{
+  "exact_weighted_fractions": [
+    "6486679/6652800",
+    "6071/138600",
+    "25499/997920"
+  ],
+  "means": {
+    "excess": 0.0438023088023088,
+    "median": 0.9750299122174122,
+    "unchanged": 0.025552148468815136
+  },
+  "per_shape": {
+    "(((((((..).).)(..)).).).)": {
+      "excess": 3244032,
+      "median_correct": 91275264,
+      "total": 92897280,
+      "unchanged_correct": 737280
+    },
+    "(((((((..).).).)(..)).).)": {
+      "excess": 5160960,
+      "median_correct": 90439680,
+      "total": 92897280,
+      "unchanged_correct": 737280
+    },
+    "((((((..)(..)).).)(..)).)": {
+      "excess": 2211840,
+      "median_correct": 91791360,
+      "total": 92897280,
+      "unchanged_correct": 737280
+    },
+    "((((((..).)(..))(..)).).)": {
+      "excess": 11059200,
+      "median_correct": 87613440,
+      "total": 92897280,
+      "unchanged_correct": 737280
+    },
+    "((((((..).).)(..))(..)).)": {
+      "excess": 5455872,
+      "median_correct": 90193920,
+      "total": 92897280,
+      "unchanged_correct": 737280
+    },
+    "((((((..).).).)(..)).)": {
+      "excess": 184320,
+      "median_correct": 5068800,
+      "total": 5160960,
+      "unchanged_correct": 73728
+    },
+    "((((((..).).).).)((..).))": {
+      "excess": 13271040,
+      "median_correct": 87367680,
+      "total": 92897280,
+      "unchanged_correct": 847872
+    },
+    "((((((..).).).).)(..))": {
+      "excess": 0,
+      "median_correct": 5160960,
+      "total": 5160960,
+      "unchanged_correct": 73728
+    },
+    "((((((..).).).).).)": {
+      "excess": 0,
+      "median_correct": 322560,
+      "total": 322560,
+      "unchanged_correct": 9216
+    },
+    "(((((..)(..))(..)).).)": {
+      "excess": 147456,
+      "median_correct": 5087232,
+      "total": 5160960,
+      "unchanged_correct": 73728
+    },
+    "(((((..)(..)).).)((..).))": {
+      "excess": 13271040,
+      "median_correct": 87367680,
+      "total": 92897280,
+      "unchanged_correct": 847872
+    },
+    "(((((..)(..)).).).)": {
+      "excess": 0,
+      "median_correct": 322560,
+      "total": 322560,
+      "unchanged_correct": 9216
+    },
+    "(((((..).)((..).)).)(..))": {
+      "excess": 9289728,
+      "median_correct": 83607552,
+      "total": 92897280,
+      "unchanged_correct": 819200
+    },
+    "(((((..).)((..).)).).)": {
+      "excess": 516096,
+      "median_correct": 4644864,
+      "total": 5160960,
+      "unchanged_correct": 81920
+    },
+    "(((((..).)(..)).)((..).))": {
+      "excess": 19169280,
+      "median_correct": 84648960,
+      "total": 92897280,
+      "unchanged_correct": 847872
+    },
+    "(((((..).).).)((..)(..)))": {
+      "excess": 10321920,
+      "median_correct": 88473600,
+      "total": 92897280,
+      "unchanged_correct": 847872
+    },
+    "(((((..).).).).)": {
+      "excess": 0,
+      "median_correct": 23040,
+      "total": 23040,
+      "unchanged_correct": 1152
+    },
+    "((((..)(..))(..))((..).))": {
+      "excess": 16515072,
+      "median_correct": 85929984,
+      "total": 92897280,
+      "unchanged_correct": 847872
+    },
+    "((((..)(..)).)((..).))": {
+      "excess": 921600,
+      "median_correct": 4608000,
+      "total": 5160960,
+      "unchanged_correct": 86016
+    },
+    "((((..).).)(..))": {
+      "excess": 0,
+      "median_correct": 23040,
+      "total": 23040,
+      "unchanged_correct": 1152
+    }
+  },
+  "per_size": {
+    "6": {
+      "excess": 0.0,
+      "fractions": [
+        "1",
+        "0",
+        "1/20"
+      ],
+      "median": 1.0,
+      "shapes": 2,
+      "unchanged": 0.05
+    },
+    "7": {
+      "excess": 0.0,
+      "fractions": [
+        "1",
+        "0",
+        "1/35"
+      ],
+      "median": 1.0,
+      "shapes": 2,
+      "unchanged": 0.02857142857142857
+    },
+    "8": {
+      "excess": 0.06857142857142857,
+      "fractions": [
+        "1333/1400",
+        "12/175",
+        "19/1260"
+      ],
+      "median": 0.9521428571428572,
+      "shapes": 5,
+      "unchanged": 0.01507936507936508
+    },
+    "9": {
+      "excess": 0.10663780663780664,
+      "fractions": [
+        "63067/66528",
+        "739/6930",
+        "61/7128"
+      ],
+      "median": 0.9479767917267917,
+      "shapes": 11,
+      "unchanged": 0.00855780022446689
+    }
+  }
+}
